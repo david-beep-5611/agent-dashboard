@@ -107,6 +107,14 @@ Task: [tasks/08-e2e.md](tasks/08-e2e.md)
 - Covers: card UI at `/`, a card per Claude session, Approve from a card resolves the held hook, the dimmed Finished card after `Stop` and after a reload, toggle to `?ui=classic` and back, no classic CSS on the card page, hostile text rendered as text.
 - Verify: `npm run test:e2e`.
 
+### 9. Adversarial fixes (added 2026-12-15)
+
+Task: [tasks/09-adversarial-fixes.md](tasks/09-adversarial-fixes.md)
+
+- Server: discovery must not re-stamp `finishedAt` of an already finished session (else `?recent=1` never drops it), with a StateStore test on a temp DB.
+- Card model: total order for the id tie-break; malformed WebSocket frames leave the state unchanged instead of unmounting the UI.
+- Verify: `npm test`, `npm run typecheck`, `npm run test:system`, `npm run test:e2e`.
+
 ## Definition of done (user, 2026-12-14)
 
 Unit tests, the system test (step 7), the e2e test (step 8) and a GLM-5.4 adversarial pass on every step all pass. Adversarial findings that are real defects go back to a builder as fix tasks.

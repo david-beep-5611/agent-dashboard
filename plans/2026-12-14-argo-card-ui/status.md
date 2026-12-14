@@ -8,7 +8,8 @@
 - [x] 6. Codex compatibility, last (`tasks/06-codex.md`)
 - [x] 7. System test (`tasks/07-system-tests.md`)
 - [x] 8. E2E test in headless Firefox (`tasks/08-e2e.md`)
-- [ ] Adversarial (GLM-5.4) pass on every step
+- [~] Adversarial (GLM-5.4) pass on every step
+- [ ] 9. Adversarial fixes (`tasks/09-adversarial-fixes.md`)
 
 ## Notes
 
@@ -34,3 +35,4 @@
 - 2026-12-15: Step 8b (agent-dashboard-20261214-14, $0.13): gate passed; host `npm run test:e2e` 8/8 on the first run, then 7/8 in 2 of 3 reruns (correction: the commit note said three green runs before the rerun output was read), `npm test` 48/48, typecheck passes. Step 4 nit fixed (Task tooltip uses `||`).
 - 2026-12-15: Step 8 review (reviewer sandbox): request_changes — major: the 7/8 reruns; minor: `after` must tolerate a stopped server; minor: diff base (orchestrator staged from e608eb2, which predates step 5, so step 5 files were in the staged diff); nit: waitFor wrapper and trailing comments. Root cause of the flaky test is a real pre-existing app bug in `connectWs`: under StrictMode a cleaned-up socket's late `close` reports offline after the new socket reported live. Fix 8c (pure `wsConnection.ts` + regression test).
 - 2026-12-15: Step 8c (agent-dashboard-20261214-15, $0.11): gate passed; pure `wsConnection.ts` ignores events from cleaned-up or replaced sockets; host `npm test` 56/56, typecheck passes, `npm run test:e2e` 8/8 in five consecutive runs.
+- 2026-12-15: Adversarial pass (GLM-5.4 via opencode in `worktrees/adv-*`). No run finished its report: steps 1 and 2 hit the 30-min cap, steps 3 and 4+5 hit the Z.AI Coding Plan 5-hour usage limit (resets 2026-12-15 11:37). The orchestrator ran the tests they left: step 1 43/43 pass (old-vs-new equivalence on random inputs, invariants, mutant killers); step 2: 1 real major defect (discovery re-stamps `finishedAt` every poll, so `?recent=1` never drops an old CLI-listed session) and 1 non-issue (server-side names); step 3: id tie-break not total (minor), malformed fields throw (contract), negative nowMs (invalid input), stale pending after resolve (self-heals); steps 4+5: malformed WebSocket frames unmount the card UI (minor, fixed in the reducer), render-test failures are the adversary's own unfinished harness. Fix task 9 for A (major), B and C.
