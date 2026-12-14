@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { Bell, Check, ChevronDown, Clock, Copy, Eye, Flame, History, Layers3, Moon, Play, RefreshCw, ScrollText, Search, ShieldAlert, Sparkles, Star, Sun, Terminal, Trash2, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import type { AgentState, AgentStatus, ApprovalRequest, DashboardSnapshot, TaskHistory, WsMessage } from '@agent-monitor/shared';
 import { connectWs, deleteHistory, deleteHistoryBatch, deleteHistorySession, fetchHistoryDetail, fetchSessionHistory, fetchSnapshot, resolveApproval, setHistoryFavorite, type HistoryDetail, type HistoryProviderFilter } from './api';
+import { emptySnapshot, isActionableApproval, isCurrentApproval, normalizeAgents, normalizeSnapshot, providerLabel, upsert } from './agentModel';
 
 type NotificationPermissionState = NotificationPermission | 'unsupported';
 type NotificationRuleKey = 'approval' | 'finished' | 'error' | 'waitingInput';
@@ -22,18 +23,6 @@ type CultivationLevel = {
   nextBreakthroughIn: number;
   breakthrough: boolean;
   showBreakthroughLabel: boolean;
-};
-
-const emptySnapshot: DashboardSnapshot = {
-  agents: [],
-  approvals: [],
-  history: [],
-  historyTotal: 0,
-  stats: {
-    todayFinished: 0,
-    todayError: 0
-  },
-  updatedAt: new Date().toISOString()
 };
 
 const defaultHistoryPageSize = 50;
@@ -1994,30 +1983,6 @@ function EmptyState({ text, compact = false }: { text: string; compact?: boolean
   return <div className={`empty ${compact ? 'compact' : ''}`}><ShieldAlert size={18} />{text}</div>;
 }
 
-function upsert<T extends { id: string }>(rows: T[], row: T): T[] {
-  const index = rows.findIndex((item) => item.id === row.id);
-  if (index === -1) return [row, ...rows];
-  const next = [...rows];
-  next[index] = row;
-  return next;
-}
-
-function normalizeAgents(rows: AgentStatus[]): AgentStatus[] {
-  const visible = rows
-    .filter((agent) => isVisibleAgent(agent, rows))
-    .filter((agent) => !isCodexPidDuplicate(agent, rows));
-  return visible.map((agent) => ({ ...agent, name: displayName(agent, visible) }));
-}
-
-function normalizeSnapshot(snapshot: DashboardSnapshot): DashboardSnapshot {
-  return {
-    ...snapshot,
-    agents: normalizeAgents(snapshot.agents),
-    historyTotal: snapshot.historyTotal ?? snapshot.history.length,
-    stats: snapshot.stats ?? emptySnapshot.stats
-  };
-}
-
 function mergeHistorySnapshot(current: DashboardSnapshot, next: DashboardSnapshot): DashboardSnapshot {
   return {
     ...current,
@@ -2064,92 +2029,6 @@ function applyHistoryUpdate(
 function agentsOutsideApprovalCenter(agents: AgentStatus[], approvals: ApprovalRequest[]): AgentStatus[] {
   const agentIdsWithApprovals = new Set(approvals.map((approval) => approval.agentId));
   return agents.filter((agent) => agent.status !== 'waiting_approval' || !agentIdsWithApprovals.has(agent.id));
-}
-
-function isActionableApproval(approval: ApprovalRequest): boolean {
-  return approval.provider === 'claude' || approval.provider === 'grok';
-}
-
-function isCurrentApproval(approval: ApprovalRequest, agents: AgentStatus[], approvals: ApprovalRequest[]): boolean {
-  if (approval.provider !== 'claude' && approval.provider !== 'grok') return true;
-  const latestApproval = approvals
-    .filter((item) => item.provider === approval.provider && item.agentId === approval.agentId)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-  if (latestApproval?.id !== approval.id) return false;
-  const agent = agents.find((item) => item.id === approval.agentId);
-  return Boolean(agent?.approval?.id === approval.id ||
-    agent?.status === 'waiting_approval' ||
-    agent?.waitingFor?.toLowerCase().includes('permission'));
-}
-
-function isVisibleAgent(agent: AgentStatus, rows?: AgentStatus[]): boolean {
-  return isBaseVisibleAgent(agent);
-}
-
-function isBaseVisibleAgent(agent: AgentStatus): boolean {
-  if (isStaleCodexSession(agent)) return false;
-  return agent.status === 'running' ||
-    agent.status === 'waiting_approval' ||
-    agent.status === 'waiting_input' ||
-    agent.status === 'error';
-}
-
-function isStaleCodexSession(agent: AgentStatus): boolean {
-  return isCodexSessionAgent(agent) &&
-    agent.status === 'running' &&
-    !agent.activeSince &&
-    !agent.currentTool &&
-    !agent.waitingFor;
-}
-
-function isCodexPidDuplicate(agent: AgentStatus, rows: AgentStatus[]): boolean {
-  if (!isCodexPidFallback(agent)) return false;
-  const agentPid = Number(agent.providerInstanceId);
-  const explicitDuplicate = rows.some((candidate) => {
-    if (candidate.provider !== 'codex' || candidate.id === agent.id || candidate.providerInstanceId === agent.providerInstanceId) {
-      return false;
-    }
-    if (candidate.metadata?.discoveryMissing || candidate.status === 'idle') return false;
-    const pids = candidate.metadata?.pids;
-    return Array.isArray(pids) && pids.some((pid) => Number(pid) === agentPid);
-  });
-  return explicitDuplicate;
-}
-
-function isCodexPidFallback(agent: AgentStatus): boolean {
-  return agent.provider === 'codex' && /^\d+$/.test(agent.providerInstanceId);
-}
-
-function isCodexSessionAgent(agent: AgentStatus): boolean {
-  return agent.provider === 'codex' && !/^\d+$/.test(agent.providerInstanceId);
-}
-
-function displayName(agent: AgentStatus, rows: AgentStatus[]): string {
-  const base = `${providerLabel(agent.provider)} · ${workspaceName(agent)}`;
-  const sameBase = rows
-    .filter((item) => `${providerLabel(item.provider)} · ${workspaceName(item)}` === base)
-    .sort((a, b) => a.providerInstanceId.localeCompare(b.providerInstanceId));
-  const index = sameBase.findIndex((item) => item.id === agent.id);
-  return index > 0 ? `${base} #${index + 1}` : base;
-}
-
-function providerLabel(provider: AgentStatus['provider']): string {
-  switch (provider) {
-    case 'claude': return 'Claude';
-    case 'codex': return 'Codex';
-    case 'grok': return 'Grok';
-    case 'gemini': return 'Gemini';
-    case 'opencode': return 'OpenCode';
-    default: return provider;
-  }
-}
-
-function workspaceName(agent: AgentStatus): string {
-  if (agent.cwd) {
-    const normalized = agent.cwd.replace(/\\/g, '/').replace(/\/+$/, '');
-    return normalized.split('/').filter(Boolean).pop() ?? normalized;
-  }
-  return agent.pid ? `PID ${agent.pid}` : agent.providerInstanceId.slice(0, 8);
 }
 
 function agentIdentity(agent: AgentStatus): string {
