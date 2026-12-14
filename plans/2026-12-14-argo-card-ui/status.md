@@ -9,7 +9,7 @@
 - [x] 7. System test (`tasks/07-system-tests.md`)
 - [x] 8. E2E test in headless Firefox (`tasks/08-e2e.md`)
 - [~] Adversarial (GLM-5.4) pass on every step
-- [ ] 9. Adversarial fixes (`tasks/09-adversarial-fixes.md`)
+- [x] 9. Adversarial fixes (`tasks/09-adversarial-fixes.md`)
 
 ## Notes
 
@@ -37,3 +37,5 @@
 - 2026-12-15: Step 8c (agent-dashboard-20261214-15, $0.11): gate passed; pure `wsConnection.ts` ignores events from cleaned-up or replaced sockets; host `npm test` 56/56, typecheck passes, `npm run test:e2e` 8/8 in five consecutive runs.
 - 2026-12-15: Adversarial pass (GLM-5.4 via opencode in `worktrees/adv-*`). No run finished its report: steps 1 and 2 hit the 30-min cap, steps 3 and 4+5 hit the Z.AI Coding Plan 5-hour usage limit (resets 2026-12-15 11:37). The orchestrator ran the tests they left: step 1 43/43 pass (old-vs-new equivalence on random inputs, invariants, mutant killers); step 2: 1 real major defect (discovery re-stamps `finishedAt` every poll, so `?recent=1` never drops an old CLI-listed session) and 1 non-issue (server-side names); step 3: id tie-break not total (minor), malformed fields throw (contract), negative nowMs (invalid input), stale pending after resolve (self-heals); steps 4+5: malformed WebSocket frames unmount the card UI (minor, fixed in the reducer), render-test failures are the adversary's own unfinished harness. Fix task 9 for A (major), B and C.
 - 2026-12-15: Step 9 (agent-dashboard-20261214-16, 42 steps, $0.25): gate passed; host `npm test` 65/65, typecheck, `test:system` 10/10, `test:e2e` 8/8, build pass. Rerunning the adversaries' own tests at HEAD: the finishedAt re-stamp and id-collation findings now pass; the step 2 differential test (200 random scenarios) found a side effect of the new rule (stale finishedAt kept when discovery supplies none) → task 9b. cardOrder #3 failure is expected (its model still uses the old localeCompare spec).
+- 2026-12-15: Step 9b (agent-dashboard-20261214-17, $0.04): gate passed; host `npm test` 66/66, typecheck, `test:system` 10/10, `test:e2e` 8/8, build pass. The step 2 differential test now differs from base only where a discovered terminal agent reports an *earlier* finishedAt than the stored one (the generator's random clock): HEAD keeps the first recorded end time by design; real discovery always stamps `now`. Accepted.
+- 2026-12-15: Adversarial coverage so far: steps 1–5 attacked (partial runs, tests harvested and rerun by the orchestrator, findings fixed in 9/9b). Not yet attacked by GLM: step 6 (Codex), 8c (`wsConnection.ts`), 9/9b. Z.AI Coding Plan limit resets 2026-12-15 11:37.
