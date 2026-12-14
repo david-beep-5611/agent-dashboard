@@ -20,7 +20,8 @@
     "restart": "sh scripts/restart.sh",
     "hooks:install": "node scripts/install-hooks.mjs",
     "hooks:uninstall": "node scripts/install-hooks.mjs --uninstall",
-    "typecheck": "npm run build:shared && tsc -p apps/server/tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit"
+    "typecheck": "npm run build:shared && tsc -p apps/server/tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
+    "test": "tsx --test 'apps/*/src/**/*.test.ts'"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^5.1.1",

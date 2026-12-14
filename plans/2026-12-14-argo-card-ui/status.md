@@ -1,7 +1,7 @@
 # Status: ArgoCD-style card UI
 
 - [ ] 1. Shared helpers and tests (`tasks/01-helpers.md`)
-- [ ] 2. Server: recently finished Claude Code sessions, opt-in (`tasks/02-server-recent-claude.md`)
+- [x] 2. Server: recently finished Claude Code sessions, opt-in (`tasks/02-server-recent-claude.md`)
 - [ ] 3. Card model and tests (`tasks/03-card-model.md`)
 - [ ] 4. ArgoApp and CSS (`tasks/04-argo-app.md`)
 - [ ] 5. Switch in main.tsx and toggle links (`tasks/05-switch.md`)
@@ -14,3 +14,5 @@
 - 2026-12-14: Decision from the user: code is built only by msb-wiz builders, not Claude Code subagents. Stop after the plan is ready; building starts on the user's go.
 - 2026-12-14: Decisions from the user: Claude Code and OpenCode sessions first, Codex compatibility last (step 5). A card is any session; orchestrators are the main use case.
 - 2026-12-14: Decision from the user: keep idle sessions visible (filtering comes later), Claude Code only for now. The server drops `finished`/`idle` from every snapshot, so step 2 adds an opt-in `?recent=1` (Claude `finished` within 12 h). OpenCode server work stays in the backlog. `AskUserQuestion` needs no special case: the server already routes it to `waiting_input`.
+- 2026-12-14: Building. Steps 1 and 2 run as parallel builders from 88ec065 (task 2 now adds the `test` script if missing). Definition of done (user): unit tests, plus system tests, e2e tests and GLM-5.4 adversarial tests pass. Step 7 (system + e2e) is added for that. Reviews run in the msb-wiz reviewer sandbox.
+- 2026-12-14: Step 2 built by agent-dashboard-20261214-04 (success-with-tool-error, 15 steps, $0.05); gate passed; host: `npm test` 7/7, typecheck and build pass.

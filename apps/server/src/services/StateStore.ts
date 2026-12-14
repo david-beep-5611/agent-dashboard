@@ -3,6 +3,7 @@ import { AppDatabase } from '../db/Database.js';
 import { newId, stableId } from '../util/ids.js';
 import { taskStartFromTranscriptFile } from '../util/claudeTranscript.js';
 import { cleanTaskText } from '../util/taskText.js';
+import { isRecentFinishedClaude } from './recentFinished.js';
 
 export class StateStore {
   private agents = new Map<string, AgentStatus>();
@@ -145,15 +146,17 @@ export class StateStore {
     historyOffset = 0,
     historyProvider: HistoryProviderFilter = 'all',
     historySessionId = '',
-    favoritesOnly = false
+    favoritesOnly = false,
+    includeRecentFinished = false
   ): DashboardSnapshot {
     this.expireOldProviderApprovals();
     this.clearOrphanedApprovalAgents();
     const agents = [...this.agents.values()];
+    const now = Date.now();
     return {
       agents: agents
         .filter((agent) => !isCodexPidDuplicate(agent, this.agents))
-        .filter((agent) => isVisibleAgent(agent, this.agents))
+        .filter((agent) => isVisibleAgent(agent, this.agents) || (includeRecentFinished && isRecentFinishedClaude(agent, now)))
         .map((agent, _, visibleAgents) => ({ ...agent, name: displayName(agent, visibleAgents) }))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       approvals: this.db.listApprovals(),
