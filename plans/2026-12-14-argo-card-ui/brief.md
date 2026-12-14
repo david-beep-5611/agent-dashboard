@@ -1,0 +1,25 @@
+# Brief: ArgoCD-style card UI
+
+Date: 2026-12-14. Source: the user's decisions (no grilling or research round; the decisions below were given up front).
+
+## Scope
+
+A second web UI for the dashboard, next to the classic one, built by msb-wiz DeepSeek builders only (no Claude Code builder subagents).
+
+## Decisions (from the user)
+
+1. The new UI is the default at `/`. The classic UI stays reachable at `?ui=classic`, with a toggle link in both UIs.
+2. Labels are in English.
+3. One card per agent session, with a coloured status border; cards that need attention come first.
+4. Each card has a "questions" section: pending approvals with Approve/Reject buttons (Claude and Grok, existing API `POST /api/approvals/:id/approve|reject`), or the waiting-input prompt as read-only text.
+5. Filtering is in the backlog (not in this plan).
+6. Keep new code minimal: move the pure helpers out of `App.tsx` into a shared module, put the new UI in `apps/web/src/argo/` with its own CSS, add `node:test` tests run through `tsx`.
+7. Steps: helpers and tests → card model and tests → ArgoApp and CSS → switch in `main.tsx`.
+
+## Purpose
+
+See at a glance which agent sessions need a human, and answer approvals from the card.
+
+## Out of scope
+
+Server changes, history table, notifications, themes, filtering, translating or restyling the classic UI.
