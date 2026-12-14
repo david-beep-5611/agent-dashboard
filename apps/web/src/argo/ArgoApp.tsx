@@ -132,7 +132,7 @@ function SessionCardView({ card, now, busy, onResolve }: {
 
       <dl className="argo-card-meta">
         <dt>Task</dt>
-        <dd title={card.task ?? 'No task'}>{card.task || 'No task'}</dd>
+        <dd title={card.task || 'No task'}>{card.task || 'No task'}</dd>
         <dt>Tool</dt>
         <dd>{card.tool || '-'}</dd>
         <dt>Active</dt>

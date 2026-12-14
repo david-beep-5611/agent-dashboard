@@ -19,11 +19,54 @@ interface Pending {
   reject: (error: Error) => void;
 }
 
+// The remote value `script.evaluate` returns in `result.result`. `value` holds the
+// plain value for string/number/boolean and nested remote values for array/object;
+// a DOM node carries only `sharedId` (its `value` is null/absent).
+interface RemoteValue {
+  type?: string;
+  value?: unknown;
+}
+
+// Convert a WebDriver BiDi remote value back to a plain JavaScript value. A DOM
+// node (type 'node') is represented as the sentinel string '[node]' so a truthy
+// check can never mistake a present element for an absent one (null/undefined).
+function deserialize(remote: RemoteValue | undefined): unknown {
+  if (!remote) return undefined;
+  switch (remote.type) {
+    case 'string':
+    case 'number':
+    case 'boolean':
+    case 'bigint':
+      return remote.value;
+    case 'null':
+      return null;
+    case 'undefined':
+      return undefined;
+    case 'node':
+      return '[node]';
+    case 'array':
+      return Array.isArray(remote.value)
+        ? remote.value.map((item) => deserialize(item as RemoteValue))
+        : remote.value;
+    case 'object': {
+      const out: Record<string, unknown> = {};
+      if (Array.isArray(remote.value)) {
+        for (const [key, value] of remote.value as Array<[string, RemoteValue]>) {
+          out[key] = deserialize(value);
+        }
+      }
+      return out;
+    }
+    default:
+      return remote.value;
+  }
+}
+
 export interface Browser {
   send(method: string, params?: Record<string, unknown>): Promise<unknown>;
   navigate(url: string): Promise<void>;
   evaluate<T>(expression: string): Promise<T>;
-  waitFor<T>(expression: string, timeoutMs?: number): Promise<T>;
+  waitFor(expression: string, timeoutMs?: number): Promise<true>;
   click(css: string): Promise<void>;
   close(): Promise<void>;
 }
@@ -76,50 +119,60 @@ class BrowserImpl implements Browser {
   }
 
   async evaluate<T>(expression: string): Promise<T> {
-    // JSON.stringify(undefined) is undefined, so null/undefined round-trip; every
-    // other JSON-able value round-trips as a string we can JSON.parse.
+    // Deserialize the BiDi remote value directly rather than JSON.stringify-ing
+    // the expression: JSON.stringify cannot serialize a DOM element (it throws
+    // "cyclic object value"), and a raw element would otherwise come back as a
+    // null/absent value and be mistaken for "not found".
     const result = (await this.send('script.evaluate', {
-      expression: `JSON.stringify(${expression})`,
+      expression,
       target: { context: this.context },
       awaitPromise: true
     })) as {
       type?: string;
       exceptionDetails?: { text?: string };
-      result?: { value?: unknown };
+      result?: RemoteValue;
     };
 
     if (result.type === 'exception') {
       throw new Error(`script.evaluate threw: ${result.exceptionDetails?.text ?? 'unknown exception'}`);
     }
-    const value = result.result?.value;
-    if (typeof value === 'string') return JSON.parse(value) as T;
-    return value as T;
+    return deserialize(result.result) as T;
   }
 
-  async waitFor<T>(expression: string, timeoutMs = 10000): Promise<T> {
+  async waitFor(expression: string, timeoutMs = 10000): Promise<true> {
     const deadline = Date.now() + timeoutMs;
-    let last: T | undefined;
     let lastError: string | undefined;
     while (Date.now() < deadline) {
       try {
-        last = await this.evaluate<T>(expression);
-        if (last) return last;
+        // Coerce the expression to a boolean inside the page, so a DOM element, a
+        // string or null all reduce to a plain true/false instead of reaching the
+        // serializer as an un-stringifiable node.
+        if (await this.evaluate<boolean>(`(() => Boolean((${expression})))()`)) {
+          return true;
+        }
       } catch (error) {
         lastError = error instanceof Error ? error.message : String(error);
       }
       await sleep(100);
     }
 
-    let excerpt = '';
+    let body = '';
+    let argo = '';
     try {
-      excerpt = await this.evaluate<string>(`document.body ? document.body.innerText.slice(0, 500) : ''`);
+      body = await this.evaluate<string>(`document.body ? document.body.innerText.slice(0, 500) : ''`);
     } catch {
       // The page may be mid-navigation; the excerpt is best-effort.
     }
+    try {
+      argo = await this.evaluate<string>(`document.querySelector('.argo')?.outerHTML.slice(0, 800) ?? ''`);
+    } catch {
+      // The card UI may not be mounted; best-effort.
+    }
     throw new Error(
-      `waitFor timed out after ${timeoutMs}ms; last value: ${JSON.stringify(last)}` +
+      `waitFor timed out after ${timeoutMs}ms` +
       (lastError ? `; last error: ${lastError}` : '') +
-      `; body: ${excerpt}`
+      `; body: ${body}` +
+      `; .argo: ${argo}`
     );
   }
 
