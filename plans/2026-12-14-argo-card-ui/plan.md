@@ -6,7 +6,11 @@ Brief: [brief.md](brief.md). No research round: the user gave the decisions up f
 
 A second, English-labelled web UI at `/` that shows one card per live agent session, attention-first, with each card's pending approvals answerable in place. The classic UI stays at `?ui=classic`, unchanged except for a toggle link.
 
-In practice each card is an orchestrator session (see the use case in the brief): builders in microsandboxes never reach the dashboard, and an orchestrator's subagents report under its session id. Approve/Reject on a card is how the user lets an orchestrator run `msb-wiz up/exec/down` or `git apply`.
+A card is any agent session. The typical case is an orchestrator (see the use case in the brief): builders in microsandboxes never reach the dashboard, and an orchestrator's subagents report under its session id. Approve/Reject on a card is then how the user lets an orchestrator run `msb-wiz up/exec/down` or `git apply`.
+
+## Priority
+
+Claude Code and OpenCode sessions first: steps 1 to 4 are built and tested with those two providers only. Codex compatibility is the last step (5). Grok goes through the same generic code and gets no dedicated work.
 
 ## Approach
 
