@@ -24,4 +24,4 @@ Use case (user, 2026-12-14): a card can be any agent session, but the user mostl
 
 ## Out of scope
 
-Server changes, history table, notifications, themes, filtering, translating or restyling the classic UI.
+Server changes other than the opt-in snapshot option of step 2, history table, notifications, themes, filtering, translating or restyling the classic UI.

@@ -1,10 +1,11 @@
 # Status: ArgoCD-style card UI
 
 - [ ] 1. Shared helpers and tests (`tasks/01-helpers.md`)
-- [ ] 2. Card model and tests (`tasks/02-card-model.md`)
-- [ ] 3. ArgoApp and CSS (`tasks/03-argo-app.md`)
-- [ ] 4. Switch in main.tsx and toggle links (`tasks/04-switch.md`)
-- [ ] 5. Codex compatibility, last (`tasks/05-codex.md`)
+- [ ] 2. Server: recently finished Claude Code sessions, opt-in (`tasks/02-server-recent-claude.md`)
+- [ ] 3. Card model and tests (`tasks/03-card-model.md`)
+- [ ] 4. ArgoApp and CSS (`tasks/04-argo-app.md`)
+- [ ] 5. Switch in main.tsx and toggle links (`tasks/05-switch.md`)
+- [ ] 6. Codex compatibility, last (`tasks/06-codex.md`)
 
 ## Notes
 
@@ -12,3 +13,4 @@
 - 2026-12-14: Probe `scripts/msb-probe/run.sh` passed (run `agent-dashboard-20261214-02`: deepseek-v4-pro, 7 steps, $0.0066, gate passed, patch applies). The builder sandbox has `node` and `npm` but no `node_modules`, so tests, typecheck and build run on the host only.
 - 2026-12-14: Decision from the user: code is built only by msb-wiz builders, not Claude Code subagents. Stop after the plan is ready; building starts on the user's go.
 - 2026-12-14: Decisions from the user: Claude Code and OpenCode sessions first, Codex compatibility last (step 5). A card is any session; orchestrators are the main use case.
+- 2026-12-14: Decision from the user: keep idle sessions visible (filtering comes later), Claude Code only for now. The server drops `finished`/`idle` from every snapshot, so step 2 adds an opt-in `?recent=1` (Claude `finished` within 12 h). OpenCode server work stays in the backlog. `AskUserQuestion` needs no special case: the server already routes it to `waiting_input`.

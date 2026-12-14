@@ -1,6 +1,6 @@
-# Task 4: choose the UI in main.tsx, add toggle links
+# Task 5: choose the UI in main.tsx, add toggle links
 
-Repository: an npm workspace in TypeScript. The web app is `apps/web` (React 19 + Vite). Step 3 added `apps/web/src/argo/ArgoApp.tsx` and `apps/web/src/argo/argo.css`; the classic UI is `apps/web/src/App.tsx` with `apps/web/src/styles.css`. Plan: `plans/2026-12-14-argo-card-ui/plan.md`, step 4.
+Repository: an npm workspace in TypeScript. The web app is `apps/web` (React 19 + Vite). Step 4 added `apps/web/src/argo/ArgoApp.tsx` and `apps/web/src/argo/argo.css`; the classic UI is `apps/web/src/App.tsx` with `apps/web/src/styles.css`. Plan: `plans/2026-12-14-argo-card-ui/plan.md`, step 5.
 
 ## What to do
 

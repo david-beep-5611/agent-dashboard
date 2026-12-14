@@ -1,6 +1,6 @@
-# Task 5: Codex compatibility in the card UI
+# Task 6: Codex compatibility in the card UI
 
-Repository: an npm workspace in TypeScript. The web app is `apps/web` (React 19 + Vite). Steps 1 to 4 added `apps/web/src/agentModel.ts` (with the Codex helpers moved from `App.tsx`), `apps/web/src/argo/cardModel.ts` and the card UI, tested with Claude Code and OpenCode only. Plan: `plans/2026-12-14-argo-card-ui/plan.md`, step 5.
+Repository: an npm workspace in TypeScript. The web app is `apps/web` (React 19 + Vite). Steps 1 to 5 added `apps/web/src/agentModel.ts` (with the Codex helpers moved from `App.tsx`), `apps/web/src/argo/cardModel.ts` and the card UI, tested with Claude Code and OpenCode only. Plan: `plans/2026-12-14-argo-card-ui/plan.md`, step 6.
 
 ## What to do
 
