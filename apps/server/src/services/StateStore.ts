@@ -68,6 +68,15 @@ export class StateStore {
         metadata: { ...agent.metadata, statusSource: 'hook' }
       } : {})
     };
+    // Discovery re-stamps a terminal session's finishedAt on every poll (the CLI row
+    // has no end time), which would keep a long-finished Claude session inside the
+    // 12 h "recently finished" window forever. Preserve the first recorded end time.
+    if (previous &&
+      (previous.status === 'finished' || previous.status === 'error') &&
+      previous.finishedAt &&
+      (merged.status === 'finished' || merged.status === 'error')) {
+      merged.finishedAt = previous.finishedAt;
+    }
     const changed = !previous || comparableAgent(previous) !== comparableAgent(merged);
     this.agents.set(agent.id, merged);
     if (changed) this.db.upsertAgent(merged);

@@ -284,3 +284,68 @@ test('formatElapsed at 0 s, 59 s, 61 s, 3661 s and for a bad date', () => {
   assert.equal(formatElapsed('not-a-date', nowMs), '-');
   assert.equal(formatElapsed(undefined, nowMs), '-');
 });
+
+test('card id tie-break is a total order: ids ab and a\\u0001b sort identically for both input orders', () => {
+  const sameUpdatedAt = isoAgo(0);
+  const a = claude({ id: 'ab', status: 'running', updatedAt: sameUpdatedAt });
+  const b = claude({ id: 'a\u0001b', status: 'running', updatedAt: sameUpdatedAt });
+  const forward = buildSessionCards([a, b], []).map((card) => card.id);
+  const reverse = buildSessionCards([b, a], []).map((card) => card.id);
+  assert.deepEqual(forward, ['a\u0001b', 'ab']);
+  assert.deepEqual(reverse, ['a\u0001b', 'ab']);
+});
+
+test('applyLiveMessage returns the same snapshot for malformed snapshot/agent/approval payloads', () => {
+  const current = snapshot([claude({ id: 'claude-1', status: 'running' })]);
+  const malformed = [
+    { type: 'snapshot', payload: null },
+    { type: 'snapshot', payload: {} },
+    { type: 'snapshot', payload: { agents: 'nope', approvals: [] } },
+    { type: 'snapshot', payload: { agents: [], approvals: 'nope' } },
+    { type: 'agent' },
+    { type: 'agent', payload: null },
+    { type: 'agent', payload: {} },
+    { type: 'agent', payload: { id: 42 } },
+    { type: 'approval', payload: null },
+    { type: 'approval', payload: { id: 42 } }
+  ] as unknown as WsMessage[];
+
+  for (const message of malformed) {
+    assert.equal(applyLiveMessage(current, message, nowMs), current);
+  }
+});
+
+test('a valid agent frame still applies after a malformed frame', () => {
+  const current = snapshot([claude({ id: 'claude-1', status: 'running' })]);
+  assert.equal(applyLiveMessage(current, { type: 'agent' } as unknown as WsMessage, nowMs), current);
+
+  const finished = claude({ id: 'claude-1', status: 'finished', finishedAt: isoAgo(0), updatedAt: isoAgo(0) });
+  const result = applyLiveMessage(current, { type: 'agent', payload: finished }, nowMs);
+  assert.notEqual(result, current);
+  assert.equal(result.agents[0].status, 'finished');
+});
+
+test('applyResolvedApproval returns the same snapshot for a null or id-less resolved approval', () => {
+  const waiting = claude({ id: 'claude-1', status: 'waiting_approval' });
+  const pending = approval({ id: 'approval-1', agentId: 'claude-1' });
+  const current = snapshot([waiting], [pending]);
+
+  const malformed = [null, undefined, 42, 'approval-1', {}, { id: 42 }];
+  for (const resolved of malformed) {
+    assert.equal(applyResolvedApproval(current, resolved as unknown as ApprovalRequest), current);
+  }
+});
+
+test('a valid resolved approval still applies after a malformed one', () => {
+  const waiting = claude({ id: 'claude-1', status: 'waiting_approval' });
+  const pending = approval({ id: 'approval-1', agentId: 'claude-1' });
+  const current = snapshot([waiting], [pending]);
+
+  assert.equal(applyResolvedApproval(current, null as unknown as ApprovalRequest), current);
+
+  const resolved = approval({ id: 'approval-1', agentId: 'claude-1', status: 'approved', resolvedAt: isoAgo(0) });
+  const result = applyResolvedApproval(current, resolved);
+  assert.notEqual(result, current);
+  assert.equal(result.approvals.length, 0);
+  assert.equal(result.agents.find((agent) => agent.id === 'claude-1')?.status, 'running');
+});

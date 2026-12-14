@@ -88,6 +88,13 @@ function approvalQuestion(approval: ApprovalRequest): CardQuestion {
   return { kind: 'approval', approval, actionable: isActionableApproval(approval) };
 }
 
+// A plain code-unit (UTF-16) comparison. `String.prototype.localeCompare` collapses
+// some distinct ids to "equal" (e.g. `ab` and `a\u0001b`), which makes sort order
+// depend on the input order. Code-unit comparison is a strict total order.
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 export function buildSessionCards(agents: AgentStatus[], approvals: ApprovalRequest[]): SessionCard[] {
   const pending = approvals.filter((approval) => approval.status === 'pending');
   const agentIds = new Set(agents.map((agent) => agent.id));
@@ -103,7 +110,7 @@ export function buildSessionCards(agents: AgentStatus[], approvals: ApprovalRequ
     if (approval.provider !== 'claude' && approval.provider !== 'grok') return true;
     const newest = pending
       .filter((item) => item.agentId === approval.agentId && item.provider === approval.provider)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))[0];
+      .sort((a, b) => compareCodeUnits(b.createdAt, a.createdAt) || compareCodeUnits(a.id, b.id))[0];
     return newest?.id === approval.id;
   });
 
@@ -112,7 +119,7 @@ export function buildSessionCards(agents: AgentStatus[], approvals: ApprovalRequ
   for (const agent of agents) {
     const agentApprovals = keptApprovals
       .filter((approval) => approval.agentId === agent.id)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      .sort((a, b) => compareCodeUnits(a.createdAt, b.createdAt));
     const questions: CardQuestion[] = agentApprovals.map(approvalQuestion);
     if (agent.status === 'waiting_input') {
       questions.push({ kind: 'input', text: agent.waitingFor || 'Waiting for input' });
@@ -145,7 +152,7 @@ export function buildSessionCards(agents: AgentStatus[], approvals: ApprovalRequ
   }
 
   for (const [agentId, group] of orphanGroups) {
-    const sorted = [...group].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const sorted = [...group].sort((a, b) => compareCodeUnits(a.createdAt, b.createdAt));
     const newest = sorted[sorted.length - 1];
     cards.push({
       id: `approval:${agentId}`,
@@ -162,32 +169,45 @@ export function buildSessionCards(agents: AgentStatus[], approvals: ApprovalRequ
 
   cards.sort((a, b) =>
     toneRank[a.tone] - toneRank[b.tone] ||
-    b.updatedAt.localeCompare(a.updatedAt) ||
-    a.id.localeCompare(b.id)
+    compareCodeUnits(b.updatedAt, a.updatedAt) ||
+    compareCodeUnits(a.id, b.id)
   );
 
   return cards;
 }
 
+// A non-null, non-array object. Used to reject malformed WebSocket payloads before
+// any property access, so a bad frame leaves the snapshot untouched instead of
+// throwing inside a React state updater and unmounting the whole card UI.
+function isNonEmptyObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export function applyLiveMessage(snapshot: DashboardSnapshot, message: WsMessage, nowMs: number): DashboardSnapshot {
+  if (!isNonEmptyObject(message?.payload)) return snapshot;
+
   if (message.type === 'snapshot') {
-    const normalized = normalizeSnapshot(message.payload);
-    const payloadIds = new Set(message.payload.agents.map((agent) => agent.id));
+    const rows = message.payload;
+    if (!Array.isArray(rows.agents) || !Array.isArray(rows.approvals)) return snapshot;
+    const normalized = normalizeSnapshot(rows);
+    const payloadIds = new Set(rows.agents.map((agent) => agent.id));
     const kept = snapshot.agents.filter((agent) =>
       isRecentFinishedClaude(agent, nowMs) && !payloadIds.has(agent.id)
     );
     return {
       ...normalized,
-      agents: normalizeCardAgents([...message.payload.agents, ...kept], nowMs)
+      agents: normalizeCardAgents([...rows.agents, ...kept], nowMs)
     };
   }
   if (message.type === 'agent') {
+    if (typeof message.payload.id !== 'string') return snapshot;
     return {
       ...snapshot,
       agents: normalizeCardAgents(upsert(snapshot.agents, message.payload), nowMs)
     };
   }
   if (message.type === 'approval') {
+    if (typeof message.payload.id !== 'string') return snapshot;
     return {
       ...snapshot,
       approvals: message.payload.status === 'pending'
@@ -199,6 +219,7 @@ export function applyLiveMessage(snapshot: DashboardSnapshot, message: WsMessage
 }
 
 export function applyResolvedApproval(snapshot: DashboardSnapshot, resolved: ApprovalRequest): DashboardSnapshot {
+  if (!isNonEmptyObject(resolved) || typeof resolved.id !== 'string') return snapshot;
   return {
     ...snapshot,
     approvals: snapshot.approvals.filter((item) => item.id !== resolved.id),
