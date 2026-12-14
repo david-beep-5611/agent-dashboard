@@ -1,0 +1,354 @@
+/* ArgoCD-style card UI. Every selector is scoped under `.argo`. */
+
+.argo {
+  --argo-page: #dee6eb;
+  --argo-surface: #ffffff;
+  --argo-text: #172026;
+  --argo-text-muted: #667680;
+  --argo-text-subtle: #7b8992;
+  --argo-border: #d6dee3;
+  --argo-border-strong: #c2ced5;
+  --argo-attention: #f4c030;
+  --argo-error: #e96d76;
+  --argo-running: #0dadea;
+  --argo-idle: #8fa4b1;
+  --argo-approve: #18be94;
+  --argo-reject: #e96d76;
+  --argo-question-bg: #fff7e0;
+  --argo-question-border: #efd98d;
+  --argo-radius: 6px;
+  --argo-shadow: 0 1px 3px rgba(23, 32, 38, 0.12);
+
+  min-height: 100vh;
+  margin: 0;
+  padding: 20px;
+  background: var(--argo-page);
+  color: var(--argo-text);
+  font-family: "Segoe UI", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.argo,
+.argo *,
+.argo *::before,
+.argo *::after {
+  box-sizing: border-box;
+}
+
+.argo button {
+  font: inherit;
+}
+
+/* Header */
+
+.argo .argo-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-bottom: 16px;
+}
+
+.argo .argo-header-title h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: 0.2px;
+}
+
+.argo .argo-summary {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--argo-text-muted);
+}
+
+.argo .argo-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.argo .argo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--argo-border-strong);
+  border-radius: 999px;
+  background: var(--argo-surface);
+  color: var(--argo-text-muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.argo .argo-badge::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--argo-idle);
+}
+
+.argo .argo-badge.argo-live::before {
+  background: var(--argo-approve);
+}
+
+.argo .argo-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border: 1px solid var(--argo-border-strong);
+  border-radius: var(--argo-radius);
+  background: var(--argo-surface);
+  color: #0b6b9c;
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.argo .argo-switch:hover {
+  border-color: var(--argo-running);
+  color: #075985;
+}
+
+/* Error bar */
+
+.argo .argo-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--argo-reject);
+  border-left-width: 4px;
+  border-radius: var(--argo-radius);
+  background: #fdeef0;
+  color: #7f1d1d;
+  font-size: 13px;
+}
+
+.argo .argo-error button {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--argo-reject);
+  border-radius: var(--argo-radius);
+  background: transparent;
+  color: var(--argo-reject);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.argo .argo-error button:hover {
+  background: rgba(233, 109, 118, 0.08);
+}
+
+/* Empty state */
+
+.argo .argo-empty {
+  margin: 40px 0;
+  text-align: center;
+  color: var(--argo-text-subtle);
+  font-size: 15px;
+}
+
+/* Card grid */
+
+.argo .argo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 14px;
+}
+
+/* Card */
+
+.argo .argo-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--argo-surface);
+  border: 1px solid var(--argo-border);
+  border-left: 4px solid var(--argo-idle);
+  border-radius: var(--argo-radius);
+  box-shadow: var(--argo-shadow);
+}
+
+.argo .argo-card.argo-tone-attention { border-left-color: var(--argo-attention); }
+.argo .argo-card.argo-tone-error { border-left-color: var(--argo-error); }
+.argo .argo-card.argo-tone-running { border-left-color: var(--argo-running); }
+.argo .argo-card.argo-tone-idle { border-left-color: var(--argo-idle); }
+
+.argo .argo-card.argo-tone-idle {
+  opacity: 0.7;
+}
+
+.argo .argo-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.argo .argo-card-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.argo .argo-card-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.argo .argo-pill {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--argo-idle);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+
+.argo .argo-pill.argo-tone-attention { background: var(--argo-attention); color: #3f2e00; }
+.argo .argo-pill.argo-tone-error { background: var(--argo-error); }
+.argo .argo-pill.argo-tone-running { background: var(--argo-running); }
+.argo .argo-pill.argo-tone-idle { background: var(--argo-idle); }
+
+.argo .argo-card-location {
+  margin: 0;
+  color: var(--argo-text-muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.argo .argo-card-meta {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.argo .argo-card-meta dt {
+  color: var(--argo-text-subtle);
+  font-weight: 650;
+}
+
+.argo .argo-card-meta dd {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Questions */
+
+.argo .argo-questions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid var(--argo-border);
+  padding-top: 10px;
+}
+
+.argo .argo-card.argo-tone-attention .argo-questions {
+  background: var(--argo-question-bg);
+  border: 1px solid var(--argo-question-border);
+  border-radius: var(--argo-radius);
+  padding: 10px 12px;
+}
+
+.argo .argo-questions h3 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--argo-text-subtle);
+}
+
+.argo .argo-question {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.argo .argo-question-tool {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+
+.argo .argo-question-summary,
+.argo .argo-question-text {
+  margin: 0;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.argo .argo-question-hint {
+  margin: 0;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--argo-text-subtle);
+}
+
+.argo .argo-question-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.argo .argo-question-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--argo-radius);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.argo .argo-question-actions button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.argo .argo-approve {
+  background: var(--argo-approve);
+  border-color: var(--argo-approve);
+  color: #ffffff;
+}
+
+.argo .argo-approve:not(:disabled):hover {
+  filter: brightness(0.94);
+}
+
+.argo .argo-reject {
+  background: transparent;
+  border-color: var(--argo-reject);
+  color: var(--argo-reject);
+}
+
+.argo .argo-reject:not(:disabled):hover {
+  background: rgba(233, 109, 118, 0.08);
+}

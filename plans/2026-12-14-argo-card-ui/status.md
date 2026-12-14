@@ -3,7 +3,7 @@
 - [x] 1. Shared helpers and tests (`tasks/01-helpers.md`)
 - [x] 2. Server: recently finished Claude Code sessions, opt-in (`tasks/02-server-recent-claude.md`)
 - [x] 3. Card model and tests (`tasks/03-card-model.md`)
-- [ ] 4. ArgoApp and CSS (`tasks/04-argo-app.md`)
+- [x] 4. ArgoApp and CSS (`tasks/04-argo-app.md`)
 - [ ] 5. Switch in main.tsx and toggle links (`tasks/05-switch.md`)
 - [x] 6. Codex compatibility, last (`tasks/06-codex.md`)
 - [ ] 7. System test (`tasks/07-system-tests.md`)
@@ -25,3 +25,4 @@
 - 2026-12-14: Step 3 try 2 (agent-dashboard-20261214-07, $0.10): gate passed; host `npm test` 35/35, typecheck passes.
 - 2026-12-14: Step 7 (agent-dashboard-20261214-06, 28 steps, $0.22): gate passed; host `npm run test:system` 8/9. The failing assertion is a real server defect the builder flagged: a non-JSON hook body gets 500 (want 4xx). Also flagged: discovery polls mark hook-only Claude agents `idle` (no backing process), so the tests only pass while real Claude processes run on the host. Fix task 07b: harness polls once (POLL_MS 1 h), router answers 400 for bad JSON.
 - 2026-12-14: Step 6 (agent-dashboard-20261214-08, $0.05): gate passed; host `npm test` 42/42, typecheck passes.
+- 2026-12-14: Step 6 review: approve (nits only). Step 4 (agent-dashboard-20261214-09, $0.08): gate passed; host `npm test` 42/42, typecheck and build pass; every argo.css selector starts with `.argo`; no innerHTML.
