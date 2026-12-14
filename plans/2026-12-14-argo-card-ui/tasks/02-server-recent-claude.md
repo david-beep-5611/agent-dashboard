@@ -20,7 +20,7 @@ The new card UI must keep showing a Claude Code session after its turn ends (sta
 4. `apps/server/src/http/router.ts`: in the `GET /api/snapshot` handler, pass `url.searchParams.get('recent') === '1'` as that new last argument. Change nothing else.
 5. `apps/web/src/api.ts`: add a last parameter `includeRecentFinished = false` to `fetchSnapshot`; when true, `params.set('recent', '1')`. Existing callers stay unchanged.
 6. `apps/server/tsconfig.json`: add `"exclude": ["src/**/*.test.ts"]` so tests are not compiled into `dist`.
-7. Root `package.json`: change the `test` script to `tsx --test 'apps/*/src/**/*.test.ts'` so server tests run too.
+7. Root `package.json`: set the `test` script to `tsx --test 'apps/*/src/**/*.test.ts'` so server tests run too (add the script after the existing ones if it is missing; keep the other scripts as they are).
 
 ## Rules
 
