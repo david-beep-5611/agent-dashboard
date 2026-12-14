@@ -2434,3 +2434,11 @@ td {
     animation: none;
   }
 }
+
+.uiSwitch {
+  padding: 8px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  text-decoration: none;
+  color: inherit;
+}

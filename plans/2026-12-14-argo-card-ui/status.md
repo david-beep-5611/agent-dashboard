@@ -4,7 +4,7 @@
 - [x] 2. Server: recently finished Claude Code sessions, opt-in (`tasks/02-server-recent-claude.md`)
 - [x] 3. Card model and tests (`tasks/03-card-model.md`)
 - [x] 4. ArgoApp and CSS (`tasks/04-argo-app.md`)
-- [ ] 5. Switch in main.tsx and toggle links (`tasks/05-switch.md`)
+- [x] 5. Switch in main.tsx and toggle links (`tasks/05-switch.md`)
 - [x] 6. Codex compatibility, last (`tasks/06-codex.md`)
 - [ ] 7. System test (`tasks/07-system-tests.md`)
 - [ ] 8. E2E test in headless Firefox (`tasks/08-e2e.md`)
@@ -28,3 +28,4 @@
 - 2026-12-14: Step 6 review: approve (nits only). Step 4 (agent-dashboard-20261214-09, $0.08): gate passed; host `npm test` 42/42, typecheck and build pass; every argo.css selector starts with `.argo`; no innerHTML.
 - 2026-12-14: Step 4 review: approve; nit: `card.task ?? ...` in the title vs `||` in the text (fold into a later fix). Task 8 (e2e) written.
 - 2026-12-14: Step 7b (agent-dashboard-20261214-11, $0.05): gate passed; 400 for malformed JSON works; `test:system` 9/10: the new determinism test fails because the startup poll is not awaited (`void this.poll()`), so it completes after hooks are posted and marks them idle. Fix 7c: opt-in `AGENT_MONITOR_DISCOVERY=0` used by the harness.
+- 2026-12-14: Step 5 (agent-dashboard-20261214-10, $0.07): gate passed; host `npm test` 48/48, typecheck, build pass; build splits `argo-*.css` and `styles-*.css` into separate chunks. Manual check replaced by the e2e test (step 8).

@@ -518,6 +518,7 @@ export function App() {
           <h1>AI修仙传</h1>
         </div>
         <div className="topbarActions">
+          <a className="uiSwitch" href="?ui=argo" title="New card UI">新版界面</a>
           <NotificationButton
             permission={notificationPermission}
             rules={notificationRules}
