@@ -20,7 +20,7 @@ A second web UI for the dashboard, next to the classic one, built by msb-wiz Dee
 
 See at a glance which agent sessions need a human, and answer approvals from the card.
 
-Use case (user, 2026-12-14): the dashboard shows only **orchestrators**. Builders run in microsandboxes with everything allowed and never reach the dashboard (no host hooks inside the sandbox); reviews normally ask no questions. Claude Code subagents of an orchestrator report under its session id, so they land on the orchestrator's card. The questions on a card are therefore mostly the orchestrator's permission prompts (`msb-wiz up/exec/down`, `git apply`) and its questions to the user.
+Use case (user, 2026-12-14): a card can be any agent session, but the user mostly interacts with **orchestrators**, so that is the case to design for. Builders run in microsandboxes with everything allowed and never reach the dashboard (no host hooks inside the sandbox); reviews normally ask no questions. Claude Code subagents of an orchestrator report under its session id, so they land on the orchestrator's card. The questions on an orchestrator's card are therefore mostly the orchestrator's permission prompts (`msb-wiz up/exec/down`, `git apply`) and its questions to the user.
 
 ## Out of scope
 

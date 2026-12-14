@@ -71,13 +71,20 @@ Task: [tasks/04-switch.md](tasks/04-switch.md)
 - New `apps/web/src/uiChoice.ts` (`uiFromSearch`) and `apps/web/src/uiChoice.test.ts`.
 - `main.tsx`: dynamic-import the chosen UI and its CSS.
 - `App.tsx`: one toggle link in the classic top bar; `styles.css`: one small rule for it.
-- Verify: `npm test`, `npm run typecheck`, `npm run build`, then by hand with `npm run dev`: `/` shows the card UI, `/?ui=classic` the classic UI, both links switch.
+- Verify: `npm test`, `npm run typecheck`, `npm run build`, then by hand with `npm run dev`: `/` shows the card UI, `/?ui=classic` the classic UI, both links switch; a running Claude Code session and a running OpenCode session each show a card, and a Claude permission prompt can be approved from its card.
+
+### 5. Codex compatibility (last)
+
+Task: [tasks/05-codex.md](tasks/05-codex.md)
+
+- `cardModel.ts`: Codex icon (`openai.svg`). Codex tests for the moved helpers (stale session, PID duplicate, approval always current and read-only) and for Codex cards.
+- Verify: `npm test`, `npm run typecheck`, then by hand with a running Codex session.
 
 ## Seams under test
 
 | Seam | Tests |
 |---|---|
-| `agentModel.ts` | visibility filter, Codex stale/duplicate rules, display-name numbering, current-approval rule, `upsert` |
+| `agentModel.ts` | visibility filter, display-name numbering, current-approval rule, `upsert` (Claude Code, OpenCode); Codex stale/duplicate rules in step 5 |
 | `argo/cardModel.ts` | one card per agent, orphan approvals, questions per card, tone, attention-first order, live-message reducer, resolve reducer, elapsed format, icon path |
 | `uiChoice.ts` | `?ui=classic` → classic, everything else → argo |
 
@@ -95,9 +102,11 @@ React components and CSS are not unit-tested; step 4's manual check covers them.
 
 1. **Order after "needs attention":** default `attention → error → running → idle`, then most recently updated first.
 2. **Classic toggle label:** classic labels are Chinese, so the default is `新版界面` with `title="New card UI"`. The card UI's link reads `Classic UI`.
-3. **Codex approvals** (not answerable through the API): shown read-only with "Answer in the terminal", same as classic.
+3. **Codex approvals** (step 5; not answerable through the API): shown read-only with "Answer in the terminal", same as classic.
 4. **`AskUserQuestion` permission requests** (an orchestrator asking the user a question): shown read-only with "Answer in the terminal", because Approve would only allow the tool, not answer the question. The server does not special-case this tool; unverified how Claude Code behaves if it is approved through the hook.
+5. **OpenCode sessions have no questions.** The server reads OpenCode sessions from its SQLite database and the process list; their status is only `running` or `idle`, and no permission prompt or question reaches the dashboard. An OpenCode card therefore never shows questions. Fixing that needs server work (a separate plan).
+6. **Idle sessions are hidden** (`normalizeAgents` keeps only running, waiting and error, as the classic UI does). A session waiting for its next prompt (Claude Code after `Stop`, OpenCode `idle`) disappears from the board. Default: keep the classic rule; showing idle sessions would be a card-model change.
 
 ## Backlog
 
-Filtering (provider, status, text), history on cards, notifications in the card UI, and an orchestrator's builder runs (`msb-wiz status`) on its card (needs server work).
+OpenCode permission prompts and questions on cards (server), filtering (provider, status, text), history on cards, notifications in the card UI, and an orchestrator's builder runs (`msb-wiz status`) on its card (needs server work).
