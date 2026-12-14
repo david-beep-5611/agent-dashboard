@@ -44,6 +44,18 @@ function opencode(overrides: Partial<AgentStatus> = {}): AgentStatus {
   };
 }
 
+function codex(overrides: Partial<AgentStatus> = {}): AgentStatus {
+  return {
+    id: 'codex-1',
+    provider: 'codex',
+    providerInstanceId: 'codex-session-1',
+    name: 'Codex · repo',
+    status: 'running',
+    updatedAt: new Date(nowMs).toISOString(),
+    ...overrides
+  };
+}
+
 function approval(overrides: Partial<ApprovalRequest> = {}): ApprovalRequest {
   return {
     id: 'approval-1',
@@ -160,6 +172,20 @@ test('an OpenCode running agent yields a running card with no questions and the 
   assert.equal(providerIconPath(cards[0].provider), '/provider-icon/opencode.svg');
 });
 
+test('a pending Codex approval is a non-actionable question on its Codex card', () => {
+  const agent = codex({ id: 'codex-1', status: 'running' });
+  const pending = approval({ id: 'codex-approval', agentId: 'codex-1', provider: 'codex' });
+  const cards = buildSessionCards([agent], [pending]);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].id, 'codex-1');
+  assert.equal(cards[0].provider, 'codex');
+  assert.equal(cards[0].questions.length, 1);
+  const question = cards[0].questions[0];
+  assert.equal(question.kind, 'approval');
+  assert.equal(question.kind === 'approval' && question.actionable, false);
+  assert.equal(providerIconPath(cards[0].provider), '/provider-icon/openai.svg');
+});
+
 test('applyLiveMessage snapshot keeps a recently finished Claude agent but drops one older than 12 h', () => {
   const recent = claude({ id: 'recent', status: 'finished', finishedAt: isoAgo(hour), updatedAt: isoAgo(hour) });
   const stale = claude({ id: 'stale', status: 'finished', finishedAt: isoAgo(13 * hour), updatedAt: isoAgo(13 * hour) });
@@ -242,11 +268,11 @@ test('cardTone picks attention for questions/waiting, then error, running, idle'
   assert.equal(cardTone('idle', 0), 'idle');
 });
 
-test('providerIconPath returns paths for claude/grok/opencode and undefined for codex/gemini', () => {
+test('providerIconPath returns paths for claude/grok/opencode/codex and undefined for gemini', () => {
   assert.equal(providerIconPath('claude'), '/provider-icon/claude.svg');
   assert.equal(providerIconPath('grok'), '/provider-icon/grok.svg');
   assert.equal(providerIconPath('opencode'), '/provider-icon/opencode.svg');
-  assert.equal(providerIconPath('codex'), undefined);
+  assert.equal(providerIconPath('codex'), '/provider-icon/openai.svg');
   assert.equal(providerIconPath('gemini'), undefined);
 });
 

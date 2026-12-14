@@ -5,7 +5,7 @@
 - [x] 3. Card model and tests (`tasks/03-card-model.md`)
 - [ ] 4. ArgoApp and CSS (`tasks/04-argo-app.md`)
 - [ ] 5. Switch in main.tsx and toggle links (`tasks/05-switch.md`)
-- [ ] 6. Codex compatibility, last (`tasks/06-codex.md`)
+- [x] 6. Codex compatibility, last (`tasks/06-codex.md`)
 - [ ] 7. System test (`tasks/07-system-tests.md`)
 - [ ] 8. E2E test in headless Firefox (`tasks/08-e2e.md`)
 - [ ] Adversarial (GLM-5.4) pass on every step
@@ -23,3 +23,5 @@
 - 2026-12-14: Step 1 review (reviewer sandbox): approve; minor: result.json says `skipped` not `not-run`; nit about 17 tests (10 web + 7 server, explained). Steps 7 (system) and 8 (e2e) added for the definition of done. E2E driver: headless Firefox 152 over WebDriver BiDi from Node (probe passed: session, navigate, evaluate).
 - 2026-12-14: Step 3 try 1 (agent-dashboard-20261214-05, $0.11): gate passed, typecheck passed, but `npm test` 42/43: "an orphan approval yields a card" fails. Root cause is in the task, not the build: `isCurrentApproval` needs the agent for Claude/Grok, so Claude orphan approvals were never current and the orphan-card mitigation could not work. Not applied. Task 3 refined (orphan = newest pending approval per agentId/provider); rerun.
 - 2026-12-14: Step 3 try 2 (agent-dashboard-20261214-07, $0.10): gate passed; host `npm test` 35/35, typecheck passes.
+- 2026-12-14: Step 7 (agent-dashboard-20261214-06, 28 steps, $0.22): gate passed; host `npm run test:system` 8/9. The failing assertion is a real server defect the builder flagged: a non-JSON hook body gets 500 (want 4xx). Also flagged: discovery polls mark hook-only Claude agents `idle` (no backing process), so the tests only pass while real Claude processes run on the host. Fix task 07b: harness polls once (POLL_MS 1 h), router answers 400 for bad JSON.
+- 2026-12-14: Step 6 (agent-dashboard-20261214-08, $0.05): gate passed; host `npm test` 42/42, typecheck passes.

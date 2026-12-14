@@ -230,7 +230,7 @@ export function providerIconPath(provider: AgentProviderType): string | undefine
     case 'claude': return '/provider-icon/claude.svg';
     case 'grok': return '/provider-icon/grok.svg';
     case 'opencode': return '/provider-icon/opencode.svg';
-    case 'codex':
+    case 'codex': return '/provider-icon/openai.svg';
     case 'gemini':
       return undefined;
   }

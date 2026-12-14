@@ -100,6 +100,92 @@ test('isActionableApproval is true for claude and grok, false for opencode', () 
   assert.equal(isActionableApproval(approval({ provider: 'opencode' })), false);
 });
 
+test('normalizeAgents drops a stale Codex session with no activity markers', () => {
+  const stale = agent({
+    id: 'codex-stale',
+    provider: 'codex',
+    providerInstanceId: 'codex-session-1',
+    status: 'running'
+  });
+  assert.equal(normalizeAgents([stale]).length, 0);
+});
+
+test('normalizeAgents keeps a Codex session that has an activity marker', () => {
+  const active = agent({
+    id: 'codex-active',
+    provider: 'codex',
+    providerInstanceId: 'codex-session-2',
+    status: 'running',
+    activeSince: '2026-12-14T11:00:00.000Z'
+  });
+  const result = normalizeAgents([active]);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].id, 'codex-active');
+});
+
+test('normalizeAgents drops a Codex PID fallback listed in another agent pids', () => {
+  const real = agent({
+    id: 'codex-real',
+    provider: 'codex',
+    providerInstanceId: 'codex-session-real',
+    status: 'running',
+    activeSince: '2026-12-14T11:00:00.000Z',
+    metadata: { pids: [4242] }
+  });
+  const fallback = agent({
+    id: 'codex-fallback',
+    provider: 'codex',
+    providerInstanceId: '4242',
+    status: 'running'
+  });
+  const result = normalizeAgents([real, fallback]);
+  assert.equal(result.some((item) => item.id === 'codex-real'), true);
+  assert.equal(result.some((item) => item.id === 'codex-fallback'), false);
+});
+
+test('normalizeAgents keeps a Codex PID fallback when the other agent is idle', () => {
+  const idle = agent({
+    id: 'codex-idle',
+    provider: 'codex',
+    providerInstanceId: 'codex-session-idle',
+    status: 'idle',
+    metadata: { pids: [4242] }
+  });
+  const fallback = agent({
+    id: 'codex-fallback',
+    provider: 'codex',
+    providerInstanceId: '4242',
+    status: 'running'
+  });
+  const result = normalizeAgents([idle, fallback]);
+  assert.equal(result.some((item) => item.id === 'codex-fallback'), true);
+});
+
+test('normalizeAgents keeps a Codex PID fallback when the other agent has discoveryMissing', () => {
+  const missing = agent({
+    id: 'codex-missing',
+    provider: 'codex',
+    providerInstanceId: 'codex-session-missing',
+    status: 'running',
+    activeSince: '2026-12-14T11:00:00.000Z',
+    metadata: { pids: [4242], discoveryMissing: true }
+  });
+  const fallback = agent({
+    id: 'codex-fallback',
+    provider: 'codex',
+    providerInstanceId: '4242',
+    status: 'running'
+  });
+  const result = normalizeAgents([missing, fallback]);
+  assert.equal(result.some((item) => item.id === 'codex-fallback'), true);
+});
+
+test('isCurrentApproval is always true for Codex; isActionableApproval is false for it', () => {
+  const codexApproval = approval({ id: 'appr-codex', agentId: 'codex-1', provider: 'codex' });
+  assert.equal(isCurrentApproval(codexApproval, [], [codexApproval]), true);
+  assert.equal(isActionableApproval(codexApproval), false);
+});
+
 test('upsert replaces in place and prepends a new row', () => {
   const a = agent({ id: 'a', providerInstanceId: 's1' });
   const b = agent({ id: 'b', providerInstanceId: 's2' });
