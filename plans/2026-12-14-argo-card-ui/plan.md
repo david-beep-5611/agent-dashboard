@@ -101,7 +101,7 @@ Task: [tasks/07-system-tests.md](tasks/07-system-tests.md)
 
 ### 8. E2E test in a real browser (added 2026-12-14, definition of done)
 
-Task: `tasks/08-e2e.md` (written after step 5)
+Task: [tasks/08-e2e.md](tasks/08-e2e.md)
 
 - Headless Firefox (installed snap) driven over WebDriver BiDi with Node's global `WebSocket` (no new dependency), against the real server (step 7 harness) and a Vite dev server on a free port with `VITE_API_BASE` pointing at it.
 - Covers: card UI at `/`, a card per Claude session, Approve from a card resolves the held hook, the dimmed Finished card after `Stop` and after a reload, toggle to `?ui=classic` and back, no classic CSS on the card page, hostile text rendered as text.

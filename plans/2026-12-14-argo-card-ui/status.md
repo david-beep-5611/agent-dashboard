@@ -26,3 +26,4 @@
 - 2026-12-14: Step 7 (agent-dashboard-20261214-06, 28 steps, $0.22): gate passed; host `npm run test:system` 8/9. The failing assertion is a real server defect the builder flagged: a non-JSON hook body gets 500 (want 4xx). Also flagged: discovery polls mark hook-only Claude agents `idle` (no backing process), so the tests only pass while real Claude processes run on the host. Fix task 07b: harness polls once (POLL_MS 1 h), router answers 400 for bad JSON.
 - 2026-12-14: Step 6 (agent-dashboard-20261214-08, $0.05): gate passed; host `npm test` 42/42, typecheck passes.
 - 2026-12-14: Step 6 review: approve (nits only). Step 4 (agent-dashboard-20261214-09, $0.08): gate passed; host `npm test` 42/42, typecheck and build pass; every argo.css selector starts with `.argo`; no innerHTML.
+- 2026-12-14: Step 4 review: approve; nit: `card.task ?? ...` in the title vs `||` in the text (fold into a later fix). Task 8 (e2e) written.
