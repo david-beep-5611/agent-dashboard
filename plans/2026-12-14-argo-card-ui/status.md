@@ -7,7 +7,7 @@
 - [x] 5. Switch in main.tsx and toggle links (`tasks/05-switch.md`)
 - [x] 6. Codex compatibility, last (`tasks/06-codex.md`)
 - [x] 7. System test (`tasks/07-system-tests.md`)
-- [x] 8. E2E test in headless Firefox (`tasks/08-e2e.md`)
+- [~] 8. E2E test in headless Firefox (`tasks/08-e2e.md`)
 - [ ] Adversarial (GLM-5.4) pass on every step
 
 ## Notes
@@ -31,4 +31,5 @@
 - 2026-12-14: Step 5 (agent-dashboard-20261214-10, $0.07): gate passed; host `npm test` 48/48, typecheck, build pass; build splits `argo-*.css` and `styles-*.css` into separate chunks. Manual check replaced by the e2e test (step 8).
 - 2026-12-14: Step 7c (agent-dashboard-20261214-13, $0.03): gate passed; `AGENT_MONITOR_DISCOVERY=0` opt-in; host `npm run test:system` 10/10 three runs in a row, `npm test` 48/48, typecheck passes. Step 5 review: approve (nit only).
 - 2026-12-14: Step 8 (agent-dashboard-20261214-12, 26 steps, $0.25): gate passed; host `npm run test:e2e` 5/8 in headless Firefox (approve, reject, finished card + reload, hostile text, offline badge pass). The 3 failures are in the test client: `waitFor` on an expression that returns a DOM element gets `null` (BiDi node value) or `cyclic object value`; the DOM is correct (debug dump shows Live badge, summary, switch link). Fix 8b.
-- 2026-12-15: Step 8b (agent-dashboard-20261214-14, $0.13): gate passed; host `npm run test:e2e` 8/8 (three runs), `npm test` 48/48, typecheck passes. Step 4 nit fixed (Task tooltip uses `||`).
+- 2026-12-15: Step 8b (agent-dashboard-20261214-14, $0.13): gate passed; host `npm run test:e2e` 8/8 on the first run, then 7/8 in 2 of 3 reruns (correction: the commit note said three green runs before the rerun output was read), `npm test` 48/48, typecheck passes. Step 4 nit fixed (Task tooltip uses `||`).
+- 2026-12-15: Step 8 review (reviewer sandbox): request_changes — major: the 7/8 reruns; minor: `after` must tolerate a stopped server; minor: diff base (orchestrator staged from e608eb2, which predates step 5, so step 5 files were in the staged diff); nit: waitFor wrapper and trailing comments. Root cause of the flaky test is a real pre-existing app bug in `connectWs`: under StrictMode a cleaned-up socket's late `close` reports offline after the new socket reported live. Fix 8c (pure `wsConnection.ts` + regression test).
