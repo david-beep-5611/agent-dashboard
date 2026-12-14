@@ -6,6 +6,8 @@ Brief: [brief.md](brief.md). No research round: the user gave the decisions up f
 
 A second, English-labelled web UI at `/` that shows one card per live agent session, attention-first, with each card's pending approvals answerable in place. The classic UI stays at `?ui=classic`, unchanged except for a toggle link.
 
+In practice each card is an orchestrator session (see the use case in the brief): builders in microsandboxes never reach the dashboard, and an orchestrator's subagents report under its session id. Approve/Reject on a card is how the user lets an orchestrator run `msb-wiz up/exec/down` or `git apply`.
+
 ## Approach
 
 - **Reuse, don't fork, the data logic.** The pure helpers that normalize agents and decide which approvals are current move verbatim from `App.tsx` to `apps/web/src/agentModel.ts`. `App.tsx` imports them; its behaviour does not change.
@@ -90,7 +92,8 @@ React components and CSS are not unit-tested; step 4's manual check covers them.
 1. **Order after "needs attention":** default `attention → error → running → idle`, then most recently updated first.
 2. **Classic toggle label:** classic labels are Chinese, so the default is `新版界面` with `title="New card UI"`. The card UI's link reads `Classic UI`.
 3. **Codex approvals** (not answerable through the API): shown read-only with "Answer in the terminal", same as classic.
+4. **`AskUserQuestion` permission requests** (an orchestrator asking the user a question): shown read-only with "Answer in the terminal", because Approve would only allow the tool, not answer the question. The server does not special-case this tool; unverified how Claude Code behaves if it is approved through the hook.
 
 ## Backlog
 
-Filtering (provider, status, text), history on cards, notifications in the card UI.
+Filtering (provider, status, text), history on cards, notifications in the card UI, and an orchestrator's builder runs (`msb-wiz status`) on its card (needs server work).
