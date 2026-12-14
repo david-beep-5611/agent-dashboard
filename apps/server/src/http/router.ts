@@ -10,6 +10,15 @@ import { WebSocketHub } from '../ws/WebSocketHub.js';
 
 const publicDir = join(fileURLToPath(new URL('../../../web/dist', import.meta.url)));
 
+// Thrown by readJson when the request body is not a JSON object; the router's
+// catch maps it to a 400 while every other error stays a 500.
+export class BadRequestError extends Error {
+  constructor(message = 'invalid JSON body') {
+    super(message);
+    this.name = 'BadRequestError';
+  }
+}
+
 export function createRouter(store: StateStore, ws: WebSocketHub) {
   return async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
@@ -239,6 +248,10 @@ export function createRouter(store: StateStore, ws: WebSocketHub) {
 
       json(res, { error: 'not found' }, 404);
     } catch (error) {
+      if (error instanceof BadRequestError) {
+        json(res, { error: error.message }, 400);
+        return;
+      }
       json(res, { error: error instanceof Error ? error.message : String(error) }, 500);
     }
   };
@@ -346,7 +359,17 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(Buffer.from(chunk));
   const raw = Buffer.concat(chunks).toString('utf8');
-  return raw ? JSON.parse(raw) as Record<string, unknown> : {};
+  if (!raw) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new BadRequestError();
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new BadRequestError();
+  }
+  return parsed as Record<string, unknown>;
 }
 
 async function serveStatic(pathname: string, res: ServerResponse): Promise<void> {

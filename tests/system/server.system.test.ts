@@ -119,6 +119,20 @@ test('Claude hook lifecycle: prompt starts the agent, PreToolUse sets the tool, 
   assert.equal(finished.status, 'finished');
 });
 
+test('startup discovery poll leaves hook-only agents running', { timeout: 20000 }, async () => {
+  const sessionId = randomUUID();
+  await postHook(baseUrl, userPrompt(sessionId, 'hook-only agent'));
+
+  // The only discovery poll ran at startup, before this hook was posted, so no
+  // later poll can mark this process-less hook agent idle.
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+
+  const snap = await snapshot(baseUrl);
+  const agent = findAgent(snap, sessionId);
+  assert.ok(agent, 'hook agent should still be listed');
+  assert.equal(agent.status, 'running');
+});
+
 test('recent option: only ?recent=1 lists a finished Claude session', { timeout: 20000 }, async () => {
   const sessionId = randomUUID();
   await postHook(baseUrl, userPrompt(sessionId, 'build the thing'));
@@ -312,14 +326,17 @@ test('errors and hostile input are refused without killing the server', { timeou
   assert.equal(missing.status, 404);
   await missing.text();
 
-  // A hook body that is not JSON → 4xx.
-  const bad = await fetch(`${baseUrl}/api/hooks/claude`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: 'this is not json'
-  });
-  assert.ok(bad.status >= 400 && bad.status < 500, `expected a 4xx, got ${bad.status}`);
-  await bad.text();
+  // A hook body that is not valid JSON, or valid JSON that is not an object,
+  // is refused with 400 and never reaches the store.
+  for (const raw of ['this is not json', '[]', 'null']) {
+    const bad = await fetch(`${baseUrl}/api/hooks/claude`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: raw
+    });
+    assert.equal(bad.status, 400, `expected 400 for body ${JSON.stringify(raw)}`);
+    assert.deepEqual(await bad.json(), { error: 'invalid JSON body' });
+  }
 
   // The server still answers afterwards.
   const afterBad = await snapshot(baseUrl);

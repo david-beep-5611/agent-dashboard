@@ -53,7 +53,8 @@ export async function startServer(): Promise<RunningServer> {
       AGENT_MONITOR_PORT: String(port),
       AGENT_MONITOR_DATA_DIR: join(tempDir, 'data'),
       AGENT_MONITOR_WINDOWS_PS: '0',
-      AGENT_MONITOR_POLL_MS: '500'
+      // 1h: only the startup poll runs (before any hook is posted), so a later poll never marks hook-only test agents idle.
+      AGENT_MONITOR_POLL_MS: '3600000'
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
