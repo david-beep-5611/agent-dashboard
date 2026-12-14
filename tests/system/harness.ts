@@ -53,7 +53,10 @@ export async function startServer(): Promise<RunningServer> {
       AGENT_MONITOR_PORT: String(port),
       AGENT_MONITOR_DATA_DIR: join(tempDir, 'data'),
       AGENT_MONITOR_WINDOWS_PS: '0',
-      // 1h: only the startup poll runs (before any hook is posted), so a later poll never marks hook-only test agents idle.
+      // Discovery is off, so the startup poll and interval never run. The
+      // startup poll would otherwise shell out (ps, claude agents --json) and
+      // finish after the test posts its hooks, marking hook-only agents idle.
+      AGENT_MONITOR_DISCOVERY: '0',
       AGENT_MONITOR_POLL_MS: '3600000'
     },
     stdio: ['ignore', 'pipe', 'pipe']

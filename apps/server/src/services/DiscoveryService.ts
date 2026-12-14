@@ -21,8 +21,10 @@ export class DiscoveryService {
   ) {}
 
   start(): void {
-    void this.poll();
-    this.timer = setInterval(() => void this.poll(), serverConfig.pollMs);
+    if (serverConfig.discovery) {
+      void this.poll();
+      this.timer = setInterval(() => void this.poll(), serverConfig.pollMs);
+    }
     this.cleanupOldRows();
     this.cleanupTimer = setInterval(() => this.cleanupOldRows(), 60 * 60 * 1000);
   }

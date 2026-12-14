@@ -119,12 +119,12 @@ test('Claude hook lifecycle: prompt starts the agent, PreToolUse sets the tool, 
   assert.equal(finished.status, 'finished');
 });
 
-test('startup discovery poll leaves hook-only agents running', { timeout: 20000 }, async () => {
+test('with discovery off, hook-only agents stay running', { timeout: 20000 }, async () => {
   const sessionId = randomUUID();
   await postHook(baseUrl, userPrompt(sessionId, 'hook-only agent'));
 
-  // The only discovery poll ran at startup, before this hook was posted, so no
-  // later poll can mark this process-less hook agent idle.
+  // Discovery is disabled in the harness, so no poll can mark this
+  // process-less hook agent idle.
   await new Promise((resolve) => setTimeout(resolve, 1500));
 
   const snap = await snapshot(baseUrl);
