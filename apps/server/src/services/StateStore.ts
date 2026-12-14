@@ -74,6 +74,7 @@ export class StateStore {
     if (previous &&
       (previous.status === 'finished' || previous.status === 'error') &&
       previous.finishedAt &&
+      agent.finishedAt &&
       (merged.status === 'finished' || merged.status === 'error')) {
       merged.finishedAt = previous.finishedAt;
     }

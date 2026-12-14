@@ -119,3 +119,36 @@ test('a finished → running → finished cycle takes the newer finishedAt', () 
   }));
   assert.equal(result.agent.finishedAt, iso(T + 25 * day));
 });
+
+test('a terminal session rediscovered without finishedAt drops it and restarts clean', () => {
+  store.upsertDiscovered(claude({
+    id: 'a5',
+    status: 'error',
+    finishedAt: iso(T),
+    updatedAt: iso(T)
+  }));
+
+  // The discovery poll carries no finishedAt for this row; before step 9 the merge
+  // cleared the old value, and it must keep doing so rather than keeping it around.
+  const cleared = store.upsertDiscovered(claude({
+    id: 'a5',
+    status: 'error',
+    updatedAt: iso(T + 7 * day)
+  }));
+  assert.equal(cleared.agent.finishedAt, undefined);
+
+  const stored = db.listAgents().find((agent) => agent.id === 'a5');
+  assert.equal(stored?.finishedAt, undefined);
+
+  // A later `started` event restarts the agent with no stale finishedAt from T.
+  const restarted = store.applyEvent({
+    agentId: 'a5',
+    provider: 'claude',
+    providerInstanceId: 'session-1',
+    type: 'started',
+    ts: iso(T + 8 * day),
+    payload: { prompt: 'restart' }
+  });
+  assert.equal(restarted.agent.status, 'running');
+  assert.equal(restarted.agent.finishedAt, undefined);
+});
