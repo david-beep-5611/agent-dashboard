@@ -91,6 +91,26 @@ Task: [tasks/06-codex.md](tasks/06-codex.md)
 - `cardModel.ts`: Codex icon (`openai.svg`). Codex tests for the moved helpers (stale session, PID duplicate, approval always current and read-only) and for Codex cards.
 - Verify: `npm test`, `npm run typecheck`, then by hand with a running Codex session.
 
+### 7. System test (added 2026-12-14, definition of done)
+
+Task: [tasks/07-system-tests.md](tasks/07-system-tests.md)
+
+- New `tests/system/harness.ts` (boots the real server with `tsx` on a free port, temp `HOME`/data dir/cwd) and `tests/system/server.system.test.ts`: Claude hook lifecycle, `?recent=1`, WebSocket frames, approve/reject of a held `PermissionRequest`, `AskUserQuestion`, notifications, hostile input, DNS-rebinding guard, concurrency.
+- Root `package.json`: `test:system`.
+- Verify: `npm run test:system`, `npm test`.
+
+### 8. E2E test in a real browser (added 2026-12-14, definition of done)
+
+Task: `tasks/08-e2e.md` (written after step 5)
+
+- Headless Firefox (installed snap) driven over WebDriver BiDi with Node's global `WebSocket` (no new dependency), against the real server (step 7 harness) and a Vite dev server on a free port with `VITE_API_BASE` pointing at it.
+- Covers: card UI at `/`, a card per Claude session, Approve from a card resolves the held hook, the dimmed Finished card after `Stop` and after a reload, toggle to `?ui=classic` and back, no classic CSS on the card page, hostile text rendered as text.
+- Verify: `npm run test:e2e`.
+
+## Definition of done (user, 2026-12-14)
+
+Unit tests, the system test (step 7), the e2e test (step 8) and a GLM-5.4 adversarial pass on every step all pass. Adversarial findings that are real defects go back to a builder as fix tasks.
+
 ## Seams under test
 
 | Seam | Tests |
