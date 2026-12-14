@@ -20,9 +20,12 @@ export function upsert<T extends { id: string }>(rows: T[], row: T): T[] {
   return next;
 }
 
-export function normalizeAgents(rows: AgentStatus[]): AgentStatus[] {
+export function normalizeAgents(
+  rows: AgentStatus[],
+  isVisible: (agent: AgentStatus) => boolean = (agent) => isVisibleAgent(agent)
+): AgentStatus[] {
   const visible = rows
-    .filter((agent) => isVisibleAgent(agent, rows))
+    .filter(isVisible)
     .filter((agent) => !isCodexPidDuplicate(agent, rows));
   return visible.map((agent) => ({ ...agent, name: displayName(agent, visible) }));
 }

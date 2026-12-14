@@ -1,0 +1,260 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { AgentStatus, ApprovalRequest, DashboardSnapshot, WsMessage } from '@agent-monitor/shared';
+import {
+  applyLiveMessage,
+  applyResolvedApproval,
+  buildSessionCards,
+  cardTone,
+  formatElapsed,
+  isRecentFinishedClaude,
+  normalizeCardAgents,
+  providerIconPath,
+  statusLabel
+} from './cardModel';
+
+const nowMs = Date.parse('2026-12-14T12:00:00.000Z');
+const hour = 60 * 60 * 1000;
+
+function isoAgo(ms: number): string {
+  return new Date(nowMs - ms).toISOString();
+}
+
+function claude(overrides: Partial<AgentStatus> = {}): AgentStatus {
+  return {
+    id: 'claude-1',
+    provider: 'claude',
+    providerInstanceId: 'session-1',
+    name: 'Claude · repo',
+    status: 'running',
+    updatedAt: new Date(nowMs).toISOString(),
+    ...overrides
+  };
+}
+
+function opencode(overrides: Partial<AgentStatus> = {}): AgentStatus {
+  return {
+    id: 'opencode-1',
+    provider: 'opencode',
+    providerInstanceId: 'ses_1',
+    name: 'OpenCode · repo',
+    status: 'running',
+    updatedAt: new Date(nowMs).toISOString(),
+    ...overrides
+  };
+}
+
+function approval(overrides: Partial<ApprovalRequest> = {}): ApprovalRequest {
+  return {
+    id: 'approval-1',
+    agentId: 'claude-1',
+    provider: 'claude',
+    toolName: 'Bash',
+    summary: 'run a command',
+    status: 'pending',
+    payload: {},
+    createdAt: new Date(nowMs).toISOString(),
+    ...overrides
+  };
+}
+
+function snapshot(agents: AgentStatus[], approvals: ApprovalRequest[] = []): DashboardSnapshot {
+  return {
+    agents,
+    approvals,
+    history: [],
+    historyTotal: 0,
+    stats: { todayFinished: 0, todayError: 0 },
+    updatedAt: new Date(nowMs).toISOString()
+  };
+}
+
+test('attention cards sort before error/running even when older; finished Claude sorts last as idle', () => {
+  const newer = new Date(nowMs).toISOString();
+  const older = isoAgo(hour);
+  const waiting = claude({ id: 'waiting', status: 'waiting_approval', updatedAt: older });
+  const error = claude({ id: 'error', status: 'error', updatedAt: newer });
+  const running = claude({ id: 'running', status: 'running', updatedAt: newer });
+  const finished = claude({ id: 'finished', status: 'finished', updatedAt: newer, finishedAt: newer });
+  const pending = approval({ id: 'a1', agentId: 'waiting', createdAt: older });
+
+  const cards = buildSessionCards([waiting, error, running, finished], [pending]);
+  assert.deepEqual(cards.map((card) => card.id), ['waiting', 'error', 'running', 'finished']);
+  assert.equal(cards[0].tone, 'attention');
+  assert.equal(cards[cards.length - 1].tone, 'idle');
+});
+
+test('isRecentFinishedClaude at 1 h and 13 h, with and without finishedAt, and false for OpenCode finished', () => {
+  assert.equal(isRecentFinishedClaude(
+    claude({ status: 'finished', finishedAt: isoAgo(hour), updatedAt: isoAgo(hour) }), nowMs), true);
+  assert.equal(isRecentFinishedClaude(
+    claude({ status: 'finished', finishedAt: isoAgo(13 * hour), updatedAt: isoAgo(13 * hour) }), nowMs), false);
+  assert.equal(isRecentFinishedClaude(
+    claude({ status: 'finished', updatedAt: isoAgo(hour) }), nowMs), true);
+  assert.equal(isRecentFinishedClaude(
+    opencode({ status: 'finished', finishedAt: isoAgo(hour) }), nowMs), false);
+});
+
+test('normalizeCardAgents keeps a recent finished Claude and drops stale, idle and OpenCode finished', () => {
+  const recentFinished = claude({ id: 'recent', status: 'finished', finishedAt: isoAgo(hour), updatedAt: isoAgo(hour) });
+  const staleFinished = claude({ id: 'stale', status: 'finished', finishedAt: isoAgo(13 * hour), updatedAt: isoAgo(13 * hour) });
+  const idleClaude = claude({ id: 'idle', status: 'idle' });
+  const finishedOpenCode = opencode({ id: 'oc-finished', status: 'finished', finishedAt: isoAgo(hour) });
+  const running = claude({ id: 'running', status: 'running' });
+
+  const result = normalizeCardAgents([recentFinished, staleFinished, idleClaude, finishedOpenCode, running], nowMs);
+  assert.deepEqual(result.map((agent) => agent.id), ['recent', 'running']);
+});
+
+test('a Claude orphan approval yields a card even with no agents', () => {
+  const orphan = approval({ id: 'orphan-1', agentId: 'ghost', provider: 'claude', createdAt: isoAgo(hour) });
+  const cards = buildSessionCards([], [orphan]);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].id, 'approval:ghost');
+  assert.equal(cards[0].provider, 'claude');
+  assert.equal(cards[0].title, 'Claude · approval');
+  assert.equal(cards[0].location, 'ghost');
+  assert.equal(cards[0].status, 'waiting_approval');
+  assert.equal(cards[0].questions.length, 1);
+});
+
+test('of two Claude orphan approvals for the same agentId only the newest is shown', () => {
+  const older = approval({ id: 'orphan-older', agentId: 'ghost', provider: 'claude', createdAt: isoAgo(2 * hour) });
+  const newer = approval({ id: 'orphan-newer', agentId: 'ghost', provider: 'claude', createdAt: isoAgo(hour) });
+  const cards = buildSessionCards([], [older, newer]);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].id, 'approval:ghost');
+  assert.equal(cards[0].questions.length, 1);
+  const question = cards[0].questions[0];
+  assert.equal(question.kind, 'approval');
+  assert.equal(question.kind === 'approval' && question.approval.id, 'orphan-newer');
+});
+
+test('a non-current (older) Claude approval of a known agent is not shown', () => {
+  const waiting = claude({ id: 'claude-1', status: 'waiting_approval' });
+  const older = approval({ id: 'appr-old', agentId: 'claude-1', createdAt: isoAgo(2 * hour) });
+  const newer = approval({ id: 'appr-new', agentId: 'claude-1', createdAt: isoAgo(hour) });
+  const cards = buildSessionCards([waiting], [older, newer]);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].id, 'claude-1');
+  assert.equal(cards[0].questions.length, 1);
+  const question = cards[0].questions[0];
+  assert.equal(question.kind, 'approval');
+  assert.equal(question.kind === 'approval' && question.approval.id, 'appr-new');
+});
+
+test('a Claude waiting_input agent gets an input question with its waitingFor text', () => {
+  const waiting = claude({ id: 'claude-1', status: 'waiting_input', waitingFor: 'What is your name?' });
+  const cards = buildSessionCards([waiting], []);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].tone, 'attention');
+  assert.deepEqual(cards[0].questions, [{ kind: 'input', text: 'What is your name?' }]);
+});
+
+test('an OpenCode running agent yields a running card with no questions and the OpenCode icon', () => {
+  const agent = opencode({ id: 'opencode-1', status: 'running' });
+  const cards = buildSessionCards([agent], []);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].tone, 'running');
+  assert.equal(cards[0].questions.length, 0);
+  assert.equal(providerIconPath(cards[0].provider), '/provider-icon/opencode.svg');
+});
+
+test('applyLiveMessage snapshot keeps a recently finished Claude agent but drops one older than 12 h', () => {
+  const recent = claude({ id: 'recent', status: 'finished', finishedAt: isoAgo(hour), updatedAt: isoAgo(hour) });
+  const stale = claude({ id: 'stale', status: 'finished', finishedAt: isoAgo(13 * hour), updatedAt: isoAgo(13 * hour) });
+  const current = snapshot([recent, stale]);
+  const payload = snapshot([]);
+  const message: WsMessage = { type: 'snapshot', payload };
+  const result = applyLiveMessage(current, message, nowMs);
+  assert.deepEqual(result.agents.map((agent) => agent.id), ['recent']);
+});
+
+test('applyLiveMessage agent that turns a Claude agent finished keeps its card', () => {
+  const current = snapshot([claude({ id: 'claude-1', status: 'running' })]);
+  const finished = claude({ id: 'claude-1', status: 'finished', finishedAt: isoAgo(0), updatedAt: isoAgo(0) });
+  const message: WsMessage = { type: 'agent', payload: finished };
+  const result = applyLiveMessage(current, message, nowMs);
+  assert.deepEqual(result.agents.map((agent) => agent.id), ['claude-1']);
+  assert.equal(result.agents[0].status, 'finished');
+});
+
+test('applyLiveMessage agent that turns an OpenCode agent idle removes it', () => {
+  const current = snapshot([opencode({ id: 'opencode-1', status: 'running' })]);
+  const idle = opencode({ id: 'opencode-1', status: 'idle' });
+  const message: WsMessage = { type: 'agent', payload: idle };
+  const result = applyLiveMessage(current, message, nowMs);
+  assert.equal(result.agents.length, 0);
+});
+
+test('applyLiveMessage approval with a non-pending status removes it', () => {
+  const pending = approval({ id: 'approval-1', agentId: 'claude-1' });
+  const current = snapshot([], [pending]);
+  const resolved = approval({ id: 'approval-1', agentId: 'claude-1', status: 'approved', resolvedAt: isoAgo(0) });
+  const message: WsMessage = { type: 'approval', payload: resolved };
+  const result = applyLiveMessage(current, message, nowMs);
+  assert.equal(result.approvals.length, 0);
+});
+
+test('applyLiveMessage history returns the same snapshot object', () => {
+  const current = snapshot([]);
+  const message: WsMessage = {
+    type: 'history',
+    payload: { id: 1, agentId: 'claude-1', provider: 'claude', finalStatus: 'finished' }
+  };
+  const result = applyLiveMessage(current, message, nowMs);
+  assert.equal(result, current);
+});
+
+test('applyResolvedApproval removes the approval and sets the agent status by resolution', () => {
+  const waiting = claude({ id: 'claude-1', status: 'waiting_approval', currentTool: 'Bash', waitingFor: 'Permission needed' });
+  const pending = approval({ id: 'approval-1', agentId: 'claude-1' });
+  const current = snapshot([waiting], [pending]);
+
+  const approved = applyResolvedApproval(current, approval({ id: 'approval-1', agentId: 'claude-1', status: 'approved', resolvedAt: isoAgo(0) }));
+  const approvedAgent = approved.agents.find((agent) => agent.id === 'claude-1');
+  assert.equal(approved.approvals.length, 0);
+  assert.equal(approvedAgent?.status, 'running');
+  assert.equal(approvedAgent?.currentTool, undefined);
+  assert.equal(approvedAgent?.waitingFor, undefined);
+  assert.equal(approvedAgent?.approval?.id, 'approval-1');
+
+  const rejected = applyResolvedApproval(current, approval({ id: 'approval-1', agentId: 'claude-1', status: 'rejected', resolvedAt: isoAgo(0) }));
+  assert.equal(rejected.agents.find((agent) => agent.id === 'claude-1')?.status, 'idle');
+});
+
+test('statusLabel maps every state to its English label', () => {
+  assert.equal(statusLabel('running'), 'Running');
+  assert.equal(statusLabel('waiting_approval'), 'Needs approval');
+  assert.equal(statusLabel('waiting_input'), 'Needs input');
+  assert.equal(statusLabel('finished'), 'Finished');
+  assert.equal(statusLabel('error'), 'Error');
+  assert.equal(statusLabel('idle'), 'Idle');
+});
+
+test('cardTone picks attention for questions/waiting, then error, running, idle', () => {
+  assert.equal(cardTone('running', 0), 'running');
+  assert.equal(cardTone('running', 1), 'attention');
+  assert.equal(cardTone('waiting_approval', 0), 'attention');
+  assert.equal(cardTone('waiting_input', 0), 'attention');
+  assert.equal(cardTone('error', 0), 'error');
+  assert.equal(cardTone('finished', 0), 'idle');
+  assert.equal(cardTone('idle', 0), 'idle');
+});
+
+test('providerIconPath returns paths for claude/grok/opencode and undefined for codex/gemini', () => {
+  assert.equal(providerIconPath('claude'), '/provider-icon/claude.svg');
+  assert.equal(providerIconPath('grok'), '/provider-icon/grok.svg');
+  assert.equal(providerIconPath('opencode'), '/provider-icon/opencode.svg');
+  assert.equal(providerIconPath('codex'), undefined);
+  assert.equal(providerIconPath('gemini'), undefined);
+});
+
+test('formatElapsed at 0 s, 59 s, 61 s, 3661 s and for a bad date', () => {
+  assert.equal(formatElapsed(isoAgo(0), nowMs), '0s');
+  assert.equal(formatElapsed(isoAgo(59 * 1000), nowMs), '59s');
+  assert.equal(formatElapsed(isoAgo(61 * 1000), nowMs), '1m 1s');
+  assert.equal(formatElapsed(isoAgo(3661 * 1000), nowMs), '1h 1m');
+  assert.equal(formatElapsed('not-a-date', nowMs), '-');
+  assert.equal(formatElapsed(undefined, nowMs), '-');
+});

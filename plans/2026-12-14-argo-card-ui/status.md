@@ -2,7 +2,7 @@
 
 - [x] 1. Shared helpers and tests (`tasks/01-helpers.md`)
 - [x] 2. Server: recently finished Claude Code sessions, opt-in (`tasks/02-server-recent-claude.md`)
-- [~] 3. Card model and tests (`tasks/03-card-model.md`)
+- [x] 3. Card model and tests (`tasks/03-card-model.md`)
 - [ ] 4. ArgoApp and CSS (`tasks/04-argo-app.md`)
 - [ ] 5. Switch in main.tsx and toggle links (`tasks/05-switch.md`)
 - [ ] 6. Codex compatibility, last (`tasks/06-codex.md`)
@@ -22,3 +22,4 @@
 - 2026-12-14: Step 1 built by agent-dashboard-20261214-03 (23 steps, $0.13); gate passed; applied with `--3way` after step 2, keeping step 2's `test` glob. The move is verbatim (removed App.tsx lines equal agentModel.ts minus `export`). Host: `npm test` 17/17, typecheck and build pass. Step 2 review (reviewer sandbox): approve, no findings.
 - 2026-12-14: Step 1 review (reviewer sandbox): approve; minor: result.json says `skipped` not `not-run`; nit about 17 tests (10 web + 7 server, explained). Steps 7 (system) and 8 (e2e) added for the definition of done. E2E driver: headless Firefox 152 over WebDriver BiDi from Node (probe passed: session, navigate, evaluate).
 - 2026-12-14: Step 3 try 1 (agent-dashboard-20261214-05, $0.11): gate passed, typecheck passed, but `npm test` 42/43: "an orphan approval yields a card" fails. Root cause is in the task, not the build: `isCurrentApproval` needs the agent for Claude/Grok, so Claude orphan approvals were never current and the orphan-card mitigation could not work. Not applied. Task 3 refined (orphan = newest pending approval per agentId/provider); rerun.
+- 2026-12-14: Step 3 try 2 (agent-dashboard-20261214-07, $0.10): gate passed; host `npm test` 35/35, typecheck passes.
