@@ -64,7 +64,8 @@ before(async () => {
 after(async () => {
   if (browser) await browser.close().catch(() => {});
   await stopVite();
-  if (server) await server.stop();
+  // The last test already stops the server; tolerate that so `after` is safe.
+  if (server) await server.stop().catch(() => {});
 });
 
 async function stopVite(): Promise<void> {

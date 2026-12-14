@@ -1,4 +1,5 @@
 import type { ApprovalRequest, DashboardSnapshot, HistoryDetail, HistoryProviderFilter, TaskHistory, WsMessage } from '@agent-monitor/shared';
+import { openLiveConnection, type WsLike } from './wsConnection';
 
 const apiBase = import.meta.env.VITE_API_BASE ?? 'http://127.0.0.1:8787';
 const wsBase = apiBase.replace(/^http/, 'ws');
@@ -89,34 +90,19 @@ export async function resolveApproval(id: string, action: 'approve' | 'reject'):
 }
 
 export function connectWs(onMessage: (message: WsMessage) => void, onStatus: (connected: boolean) => void): () => void {
-  let closed = false;
-  let socket: WebSocket | undefined;
-  let retry: number | undefined;
-
-  const connect = () => {
-    const wsUrl = new URL('/ws', wsBase);
-    if (token) wsUrl.searchParams.set('token', token);
-    socket = new WebSocket(wsUrl.toString());
-    socket.onopen = () => onStatus(true);
-    socket.onclose = () => {
-      onStatus(false);
-      if (!closed) retry = window.setTimeout(connect, 1500);
-    };
-    socket.onerror = () => onStatus(false);
-    socket.onmessage = (event) => {
-      try {
-        onMessage(JSON.parse(event.data) as WsMessage);
-      } catch {
-        // Ignore malformed frames and keep the live connection open.
-      }
-    };
-  };
-
-  connect();
-
-  return () => {
-    closed = true;
-    if (retry) window.clearTimeout(retry);
-    socket?.close();
-  };
+  const wsUrl = new URL('/ws', wsBase);
+  if (token) wsUrl.searchParams.set('token', token);
+  return openLiveConnection(
+    wsUrl.toString(),
+    {
+      // The DOM WebSocket's handler types (`(ev: MessageEvent) => any`, with a
+      // `this` parameter) are not assignable to `WsLike`'s looser shapes under
+      // strict function types, so bridge through `unknown`.
+      create: (url) => new WebSocket(url) as unknown as WsLike,
+      setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimeout: (id) => window.clearTimeout(id)
+    },
+    onMessage,
+    onStatus
+  );
 }
