@@ -47,7 +47,7 @@ export function isCurrentApproval(approval: ApprovalRequest, agents: AgentStatus
   if (approval.provider !== 'claude' && approval.provider !== 'grok') return true;
   const latestApproval = approvals
     .filter((item) => item.provider === approval.provider && item.agentId === approval.agentId)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    .sort((a, b) => (b.createdAt < a.createdAt ? -1 : b.createdAt > a.createdAt ? 1 : 0))[0];
   if (latestApproval?.id !== approval.id) return false;
   const agent = agents.find((item) => item.id === approval.agentId);
   return Boolean(agent?.approval?.id === approval.id ||
@@ -101,7 +101,7 @@ export function displayName(agent: AgentStatus, rows: AgentStatus[]): string {
   const base = `${providerLabel(agent.provider)} · ${workspaceName(agent)}`;
   const sameBase = rows
     .filter((item) => `${providerLabel(item.provider)} · ${workspaceName(item)}` === base)
-    .sort((a, b) => a.providerInstanceId.localeCompare(b.providerInstanceId));
+    .sort((a, b) => (a.providerInstanceId < b.providerInstanceId ? -1 : a.providerInstanceId > b.providerInstanceId ? 1 : 0));
   const index = sameBase.findIndex((item) => item.id === agent.id);
   return index > 0 ? `${base} #${index + 1}` : base;
 }

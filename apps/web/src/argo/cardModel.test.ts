@@ -349,3 +349,117 @@ test('a valid resolved approval still applies after a malformed one', () => {
   assert.equal(result.approvals.length, 0);
   assert.equal(result.agents.find((agent) => agent.id === 'claude-1')?.status, 'running');
 });
+
+test('applyLiveMessage returns the same snapshot for malformed agent rows', () => {
+  const valid = claude({ id: 'claude-1', status: 'running' });
+  const current = snapshot([valid]);
+  const messages: WsMessage[] = [
+    { type: 'agent', payload: claude({ id: 'claude-1', providerInstanceId: 4242 as unknown as string }) },
+    { type: 'agent', payload: claude({ id: 'claude-1', cwd: 42 as unknown as string }) },
+    { type: 'agent', payload: claude({ id: 'claude-1', cwd: { path: '/x' } as unknown as string }) }
+  ];
+
+  for (const message of messages) {
+    assert.equal(applyLiveMessage(current, message, nowMs), current);
+  }
+});
+
+test('applyLiveMessage returns the same snapshot for malformed snapshot rows', () => {
+  const valid = claude({ id: 'claude-1', status: 'running' });
+  const current = snapshot([valid]);
+  const messages: WsMessage[] = [
+    { type: 'snapshot', payload: snapshot([null as unknown as AgentStatus]) },
+    { type: 'snapshot', payload: snapshot([valid, null as unknown as AgentStatus]) },
+    { type: 'snapshot', payload: snapshot([{ id: 'x', status: 'running' } as unknown as AgentStatus]) },
+    { type: 'snapshot', payload: snapshot([{ ...valid, metadata: [] } as unknown as AgentStatus]) },
+    { type: 'snapshot', payload: snapshot([], [null as unknown as ApprovalRequest]) }
+  ];
+
+  for (const message of messages) {
+    assert.equal(applyLiveMessage(current, message, nowMs), current);
+  }
+});
+
+test('applyLiveMessage returns the same snapshot for a pending approval missing required fields', () => {
+  const current = snapshot([claude({ id: 'claude-1', status: 'running' })]);
+  const message: WsMessage = { type: 'approval', payload: { id: 'a1', status: 'pending' } as unknown as ApprovalRequest };
+  assert.equal(applyLiveMessage(current, message, nowMs), current);
+});
+
+test('applyLiveMessage applies a snapshot whose optional fields are null and buildSessionCards does not throw', () => {
+  const current = snapshot([]);
+  const row = { ...claude({ id: 'claude-1', status: 'running' }), cwd: null, task: null, pid: null } as unknown as AgentStatus;
+  const message: WsMessage = { type: 'snapshot', payload: snapshot([row]) };
+  const result = applyLiveMessage(current, message, nowMs);
+  assert.notEqual(result, current);
+  assert.equal(result.agents.length, 1);
+  const cards = buildSessionCards(result.agents, result.approvals);
+  assert.equal(cards.length, 1);
+});
+
+test('within one tone the card with the newer updatedAt comes first', () => {
+  const older = claude({ id: 'older', status: 'running', updatedAt: isoAgo(hour) });
+  const newer = claude({ id: 'newer', status: 'running', updatedAt: isoAgo(0) });
+  const cards = buildSessionCards([older, newer], []);
+  assert.deepEqual(cards.map((card) => card.id), ['newer', 'older']);
+});
+
+test('two pending approvals on one card are ordered oldest createdAt first', () => {
+  const agentRow = codex({ id: 'codex-1', status: 'running' });
+  const older = approval({ id: 'appr-old', agentId: 'codex-1', provider: 'codex', createdAt: isoAgo(2 * hour) });
+  const newer = approval({ id: 'appr-new', agentId: 'codex-1', provider: 'codex', createdAt: isoAgo(hour) });
+  const cards = buildSessionCards([agentRow], [newer, older]);
+  assert.equal(cards.length, 1);
+  const ids = cards[0].questions.map((question) => (question.kind === 'approval' ? question.approval.id : ''));
+  assert.deepEqual(ids, ['appr-old', 'appr-new']);
+});
+
+test('a Claude approval question is actionable and an OpenCode approval question is not', () => {
+  const claudeAgent = claude({ id: 'claude-1', status: 'waiting_approval' });
+  const claudeApproval = approval({ id: 'appr-c', agentId: 'claude-1', provider: 'claude' });
+  const claudeQuestion = buildSessionCards([claudeAgent], [claudeApproval])[0].questions[0];
+  assert.equal(claudeQuestion.kind, 'approval');
+  assert.equal(claudeQuestion.kind === 'approval' && claudeQuestion.actionable, true);
+
+  const opencodeAgent = opencode({ id: 'opencode-1', status: 'running' });
+  const opencodeApproval = approval({ id: 'appr-o', agentId: 'opencode-1', provider: 'opencode' });
+  const opencodeQuestion = buildSessionCards([opencodeAgent], [opencodeApproval])[0].questions[0];
+  assert.equal(opencodeQuestion.kind, 'approval');
+  assert.equal(opencodeQuestion.kind === 'approval' && opencodeQuestion.actionable, false);
+});
+
+test('a Codex orphan approval gets its own card', () => {
+  const orphan = approval({ id: 'appr-orphan', agentId: 'ghost-codex', provider: 'codex', createdAt: isoAgo(hour) });
+  const cards = buildSessionCards([], [orphan]);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].id, 'approval:ghost-codex');
+  assert.equal(cards[0].provider, 'codex');
+  assert.equal(cards[0].questions.length, 1);
+});
+
+test('an orphan card uses the newest createdAt of its group as updatedAt', () => {
+  const older = approval({ id: 'appr-1', agentId: 'ghost-codex', provider: 'codex', createdAt: isoAgo(2 * hour) });
+  const newer = approval({ id: 'appr-2', agentId: 'ghost-codex', provider: 'codex', createdAt: isoAgo(hour) });
+  const cards = buildSessionCards([], [older, newer]);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].id, 'approval:ghost-codex');
+  assert.equal(cards[0].updatedAt, newer.createdAt);
+  assert.equal(cards[0].questions.length, 2);
+});
+
+test('for two Claude orphan approvals with the same createdAt the id tie-break picks the smaller id in both orders', () => {
+  const a = approval({ id: 'orphan-a', agentId: 'ghost', provider: 'claude', createdAt: isoAgo(hour) });
+  const b = approval({ id: 'orphan-b', agentId: 'ghost', provider: 'claude', createdAt: isoAgo(hour) });
+
+  const forward = buildSessionCards([], [a, b]);
+  const reverse = buildSessionCards([], [b, a]);
+
+  assert.equal(forward[0].questions.length, 1);
+  assert.equal(reverse[0].questions.length, 1);
+  const forwardQuestion = forward[0].questions[0];
+  const reverseQuestion = reverse[0].questions[0];
+  assert.equal(forwardQuestion.kind, 'approval');
+  assert.equal(forwardQuestion.kind === 'approval' && forwardQuestion.approval.id, 'orphan-a');
+  assert.equal(reverseQuestion.kind, 'approval');
+  assert.equal(reverseQuestion.kind === 'approval' && reverseQuestion.approval.id, 'orphan-a');
+});

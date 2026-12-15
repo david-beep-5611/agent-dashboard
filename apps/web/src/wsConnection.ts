@@ -53,6 +53,7 @@ export function openLiveConnection(
     socket.onclose = () => {
       if (cleanedUp || current !== socket) return;
       onStatus(false);
+      if (cleanedUp || current !== socket) return;
       retry = deps.setTimeout(connect, retryMs);
     };
 

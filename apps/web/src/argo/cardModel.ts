@@ -183,12 +183,53 @@ function isNonEmptyObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+// Per-row guards for live frames. A malformed row (a numeric providerInstanceId,
+// a missing field, a non-object metadata, ...) must leave the snapshot untouched
+// instead of throwing inside a React state updater. Optional fields also accept
+// `null` because the server's database stores missing values as NULL.
+function isAgentRow(value: unknown): value is AgentStatus {
+  if (!isNonEmptyObject(value)) return false;
+  if (typeof value.id !== 'string') return false;
+  if (typeof value.provider !== 'string') return false;
+  if (typeof value.providerInstanceId !== 'string') return false;
+  if (typeof value.name !== 'string') return false;
+  if (typeof value.status !== 'string') return false;
+  if (typeof value.updatedAt !== 'string') return false;
+
+  for (const key of ['cwd', 'task', 'currentTool', 'waitingFor', 'lastResult', 'activeSince', 'startedAt', 'finishedAt']) {
+    const field = value[key];
+    if (field !== undefined && field !== null && typeof field !== 'string') return false;
+  }
+  const pid = value.pid;
+  if (pid !== undefined && pid !== null && typeof pid !== 'number') return false;
+  const metadata = value.metadata;
+  if (metadata !== undefined && metadata !== null && !isNonEmptyObject(metadata)) return false;
+
+  return true;
+}
+
+function isApprovalRow(value: unknown): value is ApprovalRequest {
+  if (!isNonEmptyObject(value)) return false;
+  if (typeof value.id !== 'string') return false;
+  if (typeof value.agentId !== 'string') return false;
+  if (typeof value.provider !== 'string') return false;
+  if (typeof value.status !== 'string') return false;
+  if (typeof value.createdAt !== 'string') return false;
+
+  for (const key of ['toolName', 'summary']) {
+    const field = value[key];
+    if (field !== undefined && field !== null && typeof field !== 'string') return false;
+  }
+  return true;
+}
+
 export function applyLiveMessage(snapshot: DashboardSnapshot, message: WsMessage, nowMs: number): DashboardSnapshot {
   if (!isNonEmptyObject(message?.payload)) return snapshot;
 
   if (message.type === 'snapshot') {
     const rows = message.payload;
     if (!Array.isArray(rows.agents) || !Array.isArray(rows.approvals)) return snapshot;
+    if (!rows.agents.every(isAgentRow) || !rows.approvals.every(isApprovalRow)) return snapshot;
     const normalized = normalizeSnapshot(rows);
     const payloadIds = new Set(rows.agents.map((agent) => agent.id));
     const kept = snapshot.agents.filter((agent) =>
@@ -200,14 +241,18 @@ export function applyLiveMessage(snapshot: DashboardSnapshot, message: WsMessage
     };
   }
   if (message.type === 'agent') {
-    if (typeof message.payload.id !== 'string') return snapshot;
+    if (!isAgentRow(message.payload)) return snapshot;
     return {
       ...snapshot,
       agents: normalizeCardAgents(upsert(snapshot.agents, message.payload), nowMs)
     };
   }
   if (message.type === 'approval') {
-    if (typeof message.payload.id !== 'string') return snapshot;
+    if (message.payload.status === 'pending') {
+      if (!isApprovalRow(message.payload)) return snapshot;
+    } else if (typeof message.payload.id !== 'string') {
+      return snapshot;
+    }
     return {
       ...snapshot,
       approvals: message.payload.status === 'pending'

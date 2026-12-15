@@ -9,6 +9,7 @@ class FakeSocket implements WsLike {
   onerror: ((ev: unknown) => void) | null = null;
   onmessage: ((ev: { data: unknown }) => void) | null = null;
   closed = false;
+  closeCalls = 0;
 
   constructor(readonly url: string) {}
 
@@ -16,6 +17,7 @@ class FakeSocket implements WsLike {
   // the close event asynchronously, which tests trigger via closeEvent().
   close(): void {
     this.closed = true;
+    this.closeCalls++;
   }
 
   open(): void {
@@ -39,6 +41,7 @@ class FakeSocket implements WsLike {
 class FakeTimers {
   private nextId = 1;
   pending: { id: number; fn: () => void; ms: number }[] = [];
+  private cleared: { id: number; fn: () => void; ms: number }[] = [];
 
   setTimeout(fn: () => void, ms: number): number {
     const id = this.nextId++;
@@ -47,13 +50,26 @@ class FakeTimers {
   }
 
   clearTimeout(id: number): void {
-    this.pending = this.pending.filter((entry) => entry.id !== id);
+    const index = this.pending.findIndex((entry) => entry.id === id);
+    if (index < 0) return;
+    const [entry] = this.pending.splice(index, 1);
+    this.cleared.push(entry);
   }
 
   fire(id: number): void {
     const index = this.pending.findIndex((entry) => entry.id === id);
     if (index < 0) return;
     const [entry] = this.pending.splice(index, 1);
+    entry.fn();
+  }
+
+  // Fires a timer that was cleared, simulating the race where a retry callback
+  // runs after clearTimeout. The module's own `cleanedUp` guard must make it a
+  // no-op, so tests can assert no socket is created.
+  fireCleared(id: number): void {
+    const index = this.cleared.findIndex((entry) => entry.id === id);
+    if (index < 0) return;
+    const [entry] = this.cleared.splice(index, 1);
     entry.fn();
   }
 }
@@ -185,4 +201,83 @@ test('events from a socket that is no longer the current one are ignored', () =>
   sockets[0].message(JSON.stringify({ type: 'error', payload: { message: 'late' } }));
   assert.deepEqual(statuses, [true, false, true]);
   assert.deepEqual(messages, []);
+});
+
+test('cleanup called from inside onStatus(false) schedules no retry and no new socket', () => {
+  const { deps, sockets, timers } = makeDeps();
+  const statuses: boolean[] = [];
+  let cleanup: (() => void) | undefined;
+  const onStatus = (s: boolean) => {
+    statuses.push(s);
+    if (!s) cleanup?.();
+  };
+  cleanup = openLiveConnection('ws://host/ws', deps, noop, onStatus);
+  sockets[0].open();
+  sockets[0].closeEvent();
+  assert.deepEqual(statuses, [true, false]);
+  assert.equal(timers.pending.length, 0);
+  assert.equal(sockets.length, 1);
+});
+
+test('an error on the current socket reports offline once and schedules nothing', () => {
+  const { deps, sockets, timers } = makeDeps();
+  const statuses: boolean[] = [];
+  openLiveConnection('ws://host/ws', deps, noop, (s) => statuses.push(s));
+  sockets[0].open();
+  sockets[0].error();
+  assert.deepEqual(statuses, [true, false]);
+  assert.equal(timers.pending.length, 0);
+});
+
+test('with retryMs omitted the retry is scheduled after exactly 1500 ms', () => {
+  const { deps, sockets, timers } = makeDeps();
+  openLiveConnection('ws://host/ws', deps, noop, noop);
+  sockets[0].closeEvent();
+  assert.equal(timers.pending.length, 1);
+  assert.equal(timers.pending[0].ms, 1500);
+});
+
+test('cleanup closes the current socket once and a second cleanup does nothing more', () => {
+  const { deps, sockets } = makeDeps();
+  const cleanup = openLiveConnection('ws://host/ws', deps, noop, noop);
+  sockets[0].open();
+  cleanup();
+  assert.equal(sockets[0].closeCalls, 1);
+  cleanup();
+  assert.equal(sockets[0].closeCalls, 1);
+  assert.equal(sockets.length, 1);
+});
+
+test('a late open and close from a replaced socket are ignored', () => {
+  const { deps, sockets, timers } = makeDeps();
+  const statuses: boolean[] = [];
+  openLiveConnection('ws://host/ws', deps, noop, (s) => statuses.push(s));
+  sockets[0].open();
+  sockets[0].closeEvent();
+  timers.fire(timers.pending[0].id); // reconnect: socket B becomes current
+  sockets[1].open();
+  assert.deepEqual(statuses, [true, false, true]);
+
+  // A late open and close from the replaced socket A produce no onStatus and
+  // schedule no retry.
+  sockets[0].open();
+  sockets[0].closeEvent();
+  assert.deepEqual(statuses, [true, false, true]);
+  assert.equal(timers.pending.length, 0);
+});
+
+test('a retry timer that fires after cleanup does not create a socket', () => {
+  const { deps, sockets, timers } = makeDeps();
+  const statuses: boolean[] = [];
+  const cleanup = openLiveConnection('ws://host/ws', deps, noop, (s) => statuses.push(s));
+  sockets[0].open();
+  sockets[0].closeEvent();
+  const retryId = timers.pending[0].id;
+
+  cleanup();
+  // Simulate the race where the retry callback runs despite clearTimeout; the
+  // module's `cleanedUp` guard must make it a no-op.
+  timers.fireCleared(retryId);
+  assert.equal(sockets.length, 1);
+  assert.deepEqual(statuses, [true, false]);
 });

@@ -219,3 +219,89 @@ test('normalizeSnapshot filters agents and fills default stats/historyTotal', ()
   assert.equal(result.historyTotal, 0);
   assert.deepEqual(result.stats, emptySnapshot.stats);
 });
+
+test('normalizeAgents keeps a Codex session in waiting/error statuses even without activity markers', () => {
+  const waiting = agent({ id: 'c1', provider: 'codex', providerInstanceId: 'codex-session-1', status: 'waiting_approval' });
+  const input = agent({ id: 'c2', provider: 'codex', providerInstanceId: 'codex-session-2', status: 'waiting_input' });
+  const error = agent({ id: 'c3', provider: 'codex', providerInstanceId: 'codex-session-3', status: 'error' });
+  const result = normalizeAgents([waiting, input, error]);
+  assert.deepEqual(result.map((item) => item.id), ['c1', 'c2', 'c3']);
+});
+
+test('normalizeAgents keeps a running Codex session whose only marker is waitingFor or currentTool', () => {
+  const waitingFor = agent({ id: 'c1', provider: 'codex', providerInstanceId: 'codex-session-1', status: 'running', waitingFor: 'approval' });
+  const currentTool = agent({ id: 'c2', provider: 'codex', providerInstanceId: 'codex-session-2', status: 'running', currentTool: 'Bash' });
+  const result = normalizeAgents([waitingFor, currentTool]);
+  assert.deepEqual(result.map((item) => item.id), ['c1', 'c2']);
+});
+
+test('normalizeAgents hides a Codex PID fallback listed as a string pid and among several pids', () => {
+  const live = agent({
+    id: 'codex-live',
+    provider: 'codex',
+    providerInstanceId: 'codex-session-live',
+    status: 'running',
+    activeSince: '2026-12-14T11:00:00.000Z',
+    metadata: { pids: ['4242'] }
+  });
+  const fallback = agent({ id: 'codex-fallback', provider: 'codex', providerInstanceId: '4242', status: 'running' });
+  const result = normalizeAgents([live, fallback]);
+  assert.equal(result.some((item) => item.id === 'codex-fallback'), false);
+
+  const liveMany = agent({
+    id: 'codex-live2',
+    provider: 'codex',
+    providerInstanceId: 'codex-session-live2',
+    status: 'running',
+    activeSince: '2026-12-14T11:00:00.000Z',
+    metadata: { pids: [111, 4242] }
+  });
+  const fallback2 = agent({ id: 'codex-fallback2', provider: 'codex', providerInstanceId: '4242', status: 'running' });
+  const result2 = normalizeAgents([liveMany, fallback2]);
+  assert.equal(result2.some((item) => item.id === 'codex-fallback2'), false);
+});
+
+test('normalizeAgents keeps a non-Codex agent with a numeric providerInstanceId', () => {
+  const live = agent({
+    id: 'codex-live',
+    provider: 'codex',
+    providerInstanceId: 'codex-session-live',
+    status: 'running',
+    activeSince: '2026-12-14T11:00:00.000Z',
+    metadata: { pids: [4242] }
+  });
+  const other = agent({ id: 'other-4242', provider: 'claude', providerInstanceId: '4242', status: 'running' });
+  const result = normalizeAgents([live, other]);
+  assert.equal(result.some((item) => item.id === 'other-4242'), true);
+});
+
+test('normalizeAgents keeps a Codex PID fallback when only a non-Codex agent lists the pid', () => {
+  const other = agent({ id: 'other', provider: 'claude', providerInstanceId: 'claude-session', status: 'running', metadata: { pids: [4242] } });
+  const fallback = agent({ id: 'codex-fallback', provider: 'codex', providerInstanceId: '4242', status: 'running' });
+  const result = normalizeAgents([other, fallback]);
+  assert.equal(result.some((item) => item.id === 'codex-fallback'), true);
+});
+
+test('isCurrentApproval picks the same approval for collation-equal createdAt in both input orders', () => {
+  const ab = approval({ id: 'a-ab', agentId: 'c1', provider: 'claude', createdAt: 'ab' });
+  const a01b = approval({ id: 'a-01b', agentId: 'c1', provider: 'claude', createdAt: 'a\u0001b' });
+  const waiting = agent({ id: 'c1', providerInstanceId: 's1', status: 'waiting_approval' });
+
+  assert.equal(isCurrentApproval(ab, [waiting], [ab, a01b]), true);
+  assert.equal(isCurrentApproval(ab, [waiting], [a01b, ab]), true);
+  assert.equal(isCurrentApproval(a01b, [waiting], [ab, a01b]), false);
+  assert.equal(isCurrentApproval(a01b, [waiting], [a01b, ab]), false);
+});
+
+test('displayName numbers collation-equal providerInstanceId rows identically in both input orders', () => {
+  const ab = agent({ id: 'a', provider: 'claude', providerInstanceId: 'ab', cwd: '/tmp/repo' });
+  const a01b = agent({ id: 'b', provider: 'claude', providerInstanceId: 'a\u0001b', cwd: '/tmp/repo' });
+
+  const nameOf = (rows: AgentStatus[], id: string) =>
+    normalizeAgents(rows).find((item) => item.id === id)?.name;
+
+  assert.equal(nameOf([ab, a01b], 'a'), 'Claude · repo #2');
+  assert.equal(nameOf([ab, a01b], 'b'), 'Claude · repo');
+  assert.equal(nameOf([a01b, ab], 'a'), 'Claude · repo #2');
+  assert.equal(nameOf([a01b, ab], 'b'), 'Claude · repo');
+});
