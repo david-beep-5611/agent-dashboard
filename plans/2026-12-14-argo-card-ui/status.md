@@ -8,9 +8,9 @@
 - [x] 6. Codex compatibility, last (`tasks/06-codex.md`)
 - [x] 7. System test (`tasks/07-system-tests.md`)
 - [x] 8. E2E test in headless Firefox (`tasks/08-e2e.md`)
-- [~] Adversarial (GLM-5.4) pass on every step
+- [x] Adversarial (GLM-5.4) pass on every step
 - [x] 9. Adversarial fixes (`tasks/09-adversarial-fixes.md`)
-- [~] 10. Second adversarial round fixes (`tasks/10-frame-row-guards.md`, `10b-ws-retry-after-cleanup.md`, `10c-finishedat-tests.md`)
+- [x] 10. Second adversarial round fixes (`tasks/10-frame-row-guards.md`, `10b-ws-retry-after-cleanup.md`, `10c-finishedat-tests.md`)
 
 ## Notes
 
@@ -41,3 +41,5 @@
 - 2026-12-15: Step 9b (agent-dashboard-20261214-17, $0.04): gate passed; host `npm test` 66/66, typecheck, `test:system` 10/10, `test:e2e` 8/8, build pass. The step 2 differential test now differs from base only where a discovered terminal agent reports an *earlier* finishedAt than the stored one (the generator's random clock): HEAD keeps the first recorded end time by design; real discovery always stamps `now`. Accepted.
 - 2026-12-15: Adversarial coverage so far: steps 1–5 attacked (partial runs, tests harvested and rerun by the orchestrator, findings fixed in 9/9b). Not yet attacked by GLM: step 6 (Codex), 8c (`wsConnection.ts`), 9/9b. Z.AI Coding Plan limit resets 2026-12-15 11:37.
 - 2026-12-15: GLM-5.4 pass on steps 6, 8c and 9/9b finished (reports in `worktrees/.orch/{s6,s8c,s9}/adversary/report.md`; failing tests rerun on the host and reproduced). Real: malformed rows inside valid frames still throw (numeric `providerInstanceId`, `null` rows, `approvals: [null]`); `localeCompare` left in `isCurrentApproval`/`displayName`; a cleanup inside `onStatus(false)` leaves a retry timer. Test gaps: 15 + 18 + 17 surviving mutants, the observable ones are covered by tasks 10/10b/10c. Not fixed (hostile or impossible input from the trusted local server, or spec ambiguity): pid entries coercing to 0/1, `discoveryMissing` read by truthiness, owner and fallback sharing one id, approval `provider` label decides actionability, duplicated `close` events, well-formed non-`WsMessage` JSON (caught by the existing try/catch), stale shared status across several connections, and the pre-existing StateStore observations A3–A8 (boolean `finishedAt` to SQLite, NUL in ids, future `finishedAt`).
+- 2026-12-15: Step 10 (agent-dashboard-20261215-04/05/06, $0.15 + $0.05 + $0.03): all three gates passed, sandbox reviews approve (two nits: `skipped` instead of `not-run` in result.json; no test that a non-pending approval frame needs only a string id). Host: `npm test` 92/92, typecheck, build, `test:system` 10/10, `test:e2e` 8/8 twice. Adversary tests rerun against the fix: step 9 suite 10/10; step 8c fuzz 12/12 and frames 10/10, reentrant fails only on F3 (won't fix) and on the test that expected F1's leftover timer; step 6 hostile fails only on B–E (won't fix). Reviewer sandbox had expired (max duration) and was recreated.
+- 2026-12-15: Definition of done met: unit, system, e2e and the GLM-5.4 adversarial pass on every step. Plan implemented.
