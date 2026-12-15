@@ -10,6 +10,7 @@
 - [x] 8. E2E test in headless Firefox (`tasks/08-e2e.md`)
 - [~] Adversarial (GLM-5.4) pass on every step
 - [x] 9. Adversarial fixes (`tasks/09-adversarial-fixes.md`)
+- [~] 10. Second adversarial round fixes (`tasks/10-frame-row-guards.md`, `10b-ws-retry-after-cleanup.md`, `10c-finishedat-tests.md`)
 
 ## Notes
 
@@ -39,3 +40,4 @@
 - 2026-12-15: Step 9 (agent-dashboard-20261214-16, 42 steps, $0.25): gate passed; host `npm test` 65/65, typecheck, `test:system` 10/10, `test:e2e` 8/8, build pass. Rerunning the adversaries' own tests at HEAD: the finishedAt re-stamp and id-collation findings now pass; the step 2 differential test (200 random scenarios) found a side effect of the new rule (stale finishedAt kept when discovery supplies none) → task 9b. cardOrder #3 failure is expected (its model still uses the old localeCompare spec).
 - 2026-12-15: Step 9b (agent-dashboard-20261214-17, $0.04): gate passed; host `npm test` 66/66, typecheck, `test:system` 10/10, `test:e2e` 8/8, build pass. The step 2 differential test now differs from base only where a discovered terminal agent reports an *earlier* finishedAt than the stored one (the generator's random clock): HEAD keeps the first recorded end time by design; real discovery always stamps `now`. Accepted.
 - 2026-12-15: Adversarial coverage so far: steps 1–5 attacked (partial runs, tests harvested and rerun by the orchestrator, findings fixed in 9/9b). Not yet attacked by GLM: step 6 (Codex), 8c (`wsConnection.ts`), 9/9b. Z.AI Coding Plan limit resets 2026-12-15 11:37.
+- 2026-12-15: GLM-5.4 pass on steps 6, 8c and 9/9b finished (reports in `worktrees/.orch/{s6,s8c,s9}/adversary/report.md`; failing tests rerun on the host and reproduced). Real: malformed rows inside valid frames still throw (numeric `providerInstanceId`, `null` rows, `approvals: [null]`); `localeCompare` left in `isCurrentApproval`/`displayName`; a cleanup inside `onStatus(false)` leaves a retry timer. Test gaps: 15 + 18 + 17 surviving mutants, the observable ones are covered by tasks 10/10b/10c. Not fixed (hostile or impossible input from the trusted local server, or spec ambiguity): pid entries coercing to 0/1, `discoveryMissing` read by truthiness, owner and fallback sharing one id, approval `provider` label decides actionability, duplicated `close` events, well-formed non-`WsMessage` JSON (caught by the existing try/catch), stale shared status across several connections, and the pre-existing StateStore observations A3–A8 (boolean `finishedAt` to SQLite, NUL in ids, future `finishedAt`).

@@ -115,6 +115,15 @@ Task: [tasks/09-adversarial-fixes.md](tasks/09-adversarial-fixes.md)
 - Card model: total order for the id tie-break; malformed WebSocket frames leave the state unchanged instead of unmounting the UI.
 - Verify: `npm test`, `npm run typecheck`, `npm run test:system`, `npm run test:e2e`.
 
+### 10. Second adversarial round fixes (added 2026-12-15)
+
+Tasks: [tasks/10-frame-row-guards.md](tasks/10-frame-row-guards.md), [tasks/10b-ws-retry-after-cleanup.md](tasks/10b-ws-retry-after-cleanup.md), [tasks/10c-finishedat-tests.md](tasks/10c-finishedat-tests.md)
+
+- Card model: per-row guards so a `snapshot`/`agent`/`approval` frame with a malformed row leaves the state unchanged; code-unit comparisons in `isCurrentApproval` and `displayName`; tests that pin the Codex rules, card and question order and actionability (mutants that survived).
+- WebSocket: no retry scheduled when the consumer cleans up inside `onStatus(false)`; tests for replaced sockets, `error`, default delay and `close()` on cleanup.
+- Server: tests for the restart path and the `error` branch of the finishedAt rule (tests only).
+- Verify: `npm test`, `npm run typecheck`, `npm run test:system`, `npm run test:e2e`, `npm run build`.
+
 ## Definition of done (user, 2026-12-14)
 
 Unit tests, the system test (step 7), the e2e test (step 8) and a GLM-5.4 adversarial pass on every step all pass. Adversarial findings that are real defects go back to a builder as fix tasks.
