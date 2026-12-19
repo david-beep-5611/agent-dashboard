@@ -184,6 +184,22 @@ export class AppDatabase {
     return row ? rowToApproval(row) : undefined;
   }
 
+  // Expired Claude rows of one card: the `limit` newest by creation time (and, with
+  // `sinceIso`, created at or after it), returned oldest first.
+  listExpiredApprovals(agentId: string, sinceIso: string | undefined, limit: number): ApprovalRequest[] {
+    const rows = this.db.prepare(`
+      SELECT * FROM (
+        SELECT * FROM approval_requests
+        WHERE agent_id = ? AND provider = 'claude' AND status = 'expired'
+          AND (? IS NULL OR created_at >= ?)
+        ORDER BY created_at DESC, id DESC
+        LIMIT ?
+      )
+      ORDER BY created_at ASC, id ASC
+    `).all(agentId, sinceIso ?? null, sinceIso ?? null, limit);
+    return rows.map(rowToApproval);
+  }
+
   insertHistory(row: Omit<TaskHistory, 'id'>): TaskHistory {
     this.db.prepare(`
       INSERT OR IGNORE INTO task_history (
