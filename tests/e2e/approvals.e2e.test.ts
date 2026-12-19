@@ -228,3 +228,90 @@ test('a main session and two subagents hold three approvals on one card and sett
   assert.equal(decisionOf(resultMain.stdout), 'allow');
   await stack.browser.waitFor(cardShows(cwd, 'Running', 0));
 });
+
+// The chips of one card, as text, per question: the main row has none.
+function chipsOf(cwd: string): string {
+  return `(() => {
+    const loc = document.querySelector(${JSON.stringify(`.argo-card-location[title=${JSON.stringify(cwd)}]`)});
+    const rows = [...(loc?.closest('.argo-card')?.querySelectorAll('.argo-question-approval') ?? [])];
+    return rows.map((row) => [...row.querySelectorAll('.argo-question-agent')].map((el) => el.textContent).join(','));
+  })()`;
+}
+
+test('subagent rows show a chip with their type and the main row shows none', { timeout: 90000 }, async () => {
+  const sessionId = randomUUID();
+  const cwd = newCwd();
+  const endpoint = hookEndpoint(stack.server.baseUrl);
+  assert.equal((await runForwarder(endpoint, userPromptSubmit({ sessionId, cwd, prompt: 'labels' })).done).code, 0);
+
+  // One request at a time, so the rows keep the order main, builder, reviewer.
+  const held = [
+    runForwarder(endpoint, permissionRequest({ sessionId, cwd, toolInput: { command: 'echo main-label' } }))
+  ];
+  await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 1));
+  held.push(runForwarder(endpoint, permissionRequest({
+    sessionId, cwd, toolInput: { command: 'echo builder-label' }, agentId: 'agent-a', agentType: 'builder'
+  })));
+  await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 2));
+  held.push(runForwarder(endpoint, permissionRequest({
+    sessionId, cwd, toolInput: { command: 'echo reviewer-label' }, agentId: 'agent-b', agentType: 'reviewer'
+  })));
+  await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 3));
+
+  assert.deepEqual(await stack.browser.evaluate<string[]>(chipsOf(cwd)), ['', 'builder', 'reviewer']);
+
+  // Release the three holds.
+  for (const command of ['echo main-label', 'echo builder-label', 'echo reviewer-label']) {
+    assert.equal(await stack.browser.evaluate<boolean>(answer(cwd, command, 'argo-approve')), true);
+  }
+  for (const run of held) assert.equal((await run.done).code, 0);
+});
+
+test('Approve on a row that was answered elsewhere removes the row without an error banner', { timeout: 90000 }, async () => {
+  // Its own stack: the page gets a script that swallows every WebSocket frame on demand,
+  // so it never learns that the server resolved the row.
+  const own = await startStack();
+  try {
+    await own.browser.send('script.addPreloadScript', {
+      functionDeclaration: `() => {
+        window.__dropFrames = false;
+        window.WebSocket = new Proxy(window.WebSocket, {
+          construct(target, args) {
+            const socket = new target(...args);
+            socket.addEventListener('message', (event) => {
+              if (window.__dropFrames) event.stopImmediatePropagation();
+            });
+            return socket;
+          }
+        });
+      }`
+    });
+    await own.browser.navigate(`${own.webBase}/`);
+    await own.browser.waitFor(`document.querySelector('.argo-live')`);
+
+    const cwd = newCwd();
+    const held = await holdPermission(own, cwd, 'answered elsewhere');
+    await own.browser.waitFor(cardShows(cwd, 'Needs approval', 1));
+
+    // From here the page hears nothing. Answer the row over HTTP, as the terminal would.
+    await own.browser.evaluate(`(window.__dropFrames = true)`);
+    const snapshot = await (await fetch(`${own.server.baseUrl}/api/snapshot`)).json() as {
+      approvals: Array<{ id: string; status: string }>;
+    };
+    const pending = snapshot.approvals.filter((item) => item.status === 'pending');
+    assert.equal(pending.length, 1);
+    const direct = await fetch(`${own.server.baseUrl}/api/approvals/${pending[0].id}/approve`, { method: 'POST' });
+    assert.equal(direct.status, 200);
+    const result = await held.done;
+    assert.equal(decisionOf(result.stdout), 'allow');
+
+    // The page still shows the stale row. Its Approve button now gets a 404.
+    assert.equal(await own.browser.evaluate<boolean>(`document.querySelectorAll('.argo-question-approval').length === 1`), true);
+    await own.browser.click(scoped(cwd, '.argo-questions .argo-approve'));
+
+    await own.browser.waitFor(`document.querySelectorAll('.argo-question-approval').length === 0`);
+    assert.equal(await own.browser.evaluate<boolean>(`document.querySelector('.argo-error') === null`), true);
+  } finally {
+    await own.stop();
+  }
+});
