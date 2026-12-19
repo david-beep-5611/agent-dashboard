@@ -33,11 +33,19 @@ export async function freePort(): Promise<number> {
 
 // Boot the real server process via tsx, isolated from the developer's HOME,
 // .env and data dir, and drive it only over HTTP/WebSocket.
-export async function startServer(): Promise<RunningServer> {
+export interface StartServerOptions {
+  // Extra child env; spread last, so it can override the defaults below.
+  env?: Record<string, string>;
+  // Runs after the home dir exists and before the server is spawned.
+  seedHome?: (homeDir: string) => void | Promise<void>;
+}
+
+export async function startServer(options: StartServerOptions = {}): Promise<RunningServer> {
   const port = await freePort();
   const tempDir = await mkdtemp(join(tmpdir(), 'agent-monitor-sys-'));
   const homeDir = join(tempDir, 'home');
   await mkdir(homeDir, { recursive: true });
+  await options.seedHome?.(homeDir);
 
   const tsxBin = join(repoRoot, 'node_modules', '.bin', 'tsx');
   const entry = join(repoRoot, 'apps', 'server', 'src', 'index.ts');
@@ -57,7 +65,8 @@ export async function startServer(): Promise<RunningServer> {
       // startup poll would otherwise shell out (ps, claude agents --json) and
       // finish after the test posts its hooks, marking hook-only agents idle.
       AGENT_MONITOR_DISCOVERY: '0',
-      AGENT_MONITOR_POLL_MS: '3600000'
+      AGENT_MONITOR_POLL_MS: '3600000',
+      ...options.env
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
