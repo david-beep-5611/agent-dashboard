@@ -10,6 +10,7 @@ export interface OpenCodeSession {
   tokens_input: number;
   tokens_output: number;
   model: string;
+  activity?: { busy: boolean; outcome?: 'succeeded' | 'failed' | 'interrupted'; lastActiveAt: number };
 }
 
 export interface OpenCodeMessage {
