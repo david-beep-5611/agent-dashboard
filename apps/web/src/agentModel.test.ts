@@ -5,6 +5,7 @@ import {
   emptySnapshot,
   isActionableApproval,
   isCurrentApproval,
+  isPendingSessionPlaceholder,
   normalizeAgents,
   normalizeSnapshot,
   upsert,
@@ -304,4 +305,12 @@ test('displayName numbers collation-equal providerInstanceId rows identically in
   assert.equal(nameOf([ab, a01b], 'b'), 'Claude · repo');
   assert.equal(nameOf([a01b, ab], 'a'), 'Claude · repo #2');
   assert.equal(nameOf([a01b, ab], 'b'), 'Claude · repo');
+});
+
+test('isPendingSessionPlaceholder is true only for an OpenCode agent with metadata.pendingSession === true', () => {
+  const placeholder = agent({ provider: 'opencode', status: 'waiting_input', task: '待命题', metadata: { pendingSession: true } });
+  assert.equal(isPendingSessionPlaceholder(placeholder), true);
+  assert.equal(isPendingSessionPlaceholder(agent({ provider: 'opencode', status: 'waiting_input' })), false);
+  assert.equal(isPendingSessionPlaceholder(agent({ provider: 'claude', status: 'waiting_input', metadata: { pendingSession: true } })), false);
+  assert.equal(isPendingSessionPlaceholder(agent({ provider: 'opencode', status: 'waiting_input', metadata: { pendingSession: 'true' } })), false);
 });

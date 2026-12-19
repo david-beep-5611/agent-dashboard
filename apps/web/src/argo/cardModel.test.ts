@@ -163,6 +163,22 @@ test('a Claude waiting_input agent gets an input question with its waitingFor te
   assert.deepEqual(cards[0].questions, [{ kind: 'input', text: 'What is your name?' }]);
 });
 
+test('an OpenCode pending-session placeholder card has no questions, idle tone and Ready label', () => {
+  const placeholder = opencode({ status: 'waiting_input', task: '待命题', metadata: { pendingSession: true } });
+  const cards = buildSessionCards([placeholder], []);
+  assert.equal(cards.length, 1);
+  assert.deepEqual(cards[0].questions, []);
+  assert.equal(cards[0].tone, 'idle');
+  assert.equal(cards[0].statusLabel, 'Ready');
+});
+
+test('a normal OpenCode waiting_input card keeps its input question and attention tone', () => {
+  const waiting = opencode({ status: 'waiting_input', waitingFor: 'Your turn' });
+  const cards = buildSessionCards([waiting], []);
+  assert.equal(cards[0].tone, 'attention');
+  assert.deepEqual(cards[0].questions, [{ kind: 'input', text: 'Your turn' }]);
+});
+
 test('an OpenCode running agent yields a running card with no questions and the OpenCode icon', () => {
   const agent = opencode({ id: 'opencode-1', status: 'running' });
   const cards = buildSessionCards([agent], []);
