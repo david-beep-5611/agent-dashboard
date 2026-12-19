@@ -17,7 +17,7 @@ A plain-text brief with Scope, Purpose, Question and Answer format. You cannot a
 
 1. **Split.** Break the Question into 2 to 6 independent sub-questions that together answer it within the Scope. Size the work: a simple fact needs 1 or 2 searchers, a comparison 3 or 4, a broad survey up to 6.
 2. **Brief each searcher with one plain-text string**: the sub-question, the scope limits that apply to it, what to return, and a budget (searches plus page fetches, about 5 to 10). Nothing else: never file contents, code, file paths, secrets or personal data (names, emails, project or customer names).
-3. **Run in parallel.** Start independent searchers together. Start follow-ups only for gaps or conflicts, at most two follow-up rounds.
+3. **Run in parallel.** Start independent searchers together. Start follow-ups only for gaps or conflicts, at most two follow-up rounds. Never end your turn or report while a searcher is still running: wait for every result. A searcher that fails or returns nothing is a gap to report, not a reason to stop early.
 4. **Check what comes back.**
    - A claim without a source link is dropped. A claim counts as verified only if a searcher opened the page; otherwise it is a lead.
    - A claim seen in only one place is marked "single source".
