@@ -3,13 +3,13 @@
 Updated: 2026-12-19 by planner
 
 - [~] 1. Forwarder and decision semantics (Q3, Q4)
-- [ ] 2. Subagent identity and the waiting rule (Q2, closes #4)
+- [~] 2. Subagent identity and the waiting rule (Q2, closes #4)
 - [ ] 3a. Outcome fields (Q7, database and API only)
-- [ ] 3b. Transcript rejection reader (probe P1-P4 first)
+- [~] 3b. Transcript rejection reader (probe P1-P4 first)
 - [ ] 3c. Terminal-answer detection and release (Q7b, closes #1 part 2)
 - [ ] 4. Card UI: subagent labels and stale clicks
-- [ ] 5. E2 live harness and acceptance (probe first; live run only after the user's go)
-- [ ] 6. Instruction cleanup (Q11)
+- [~] 5. E2 live harness and acceptance (probe first; live run only after the user's go)
+- [~] 6. Instruction cleanup (Q11)
 
 Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes)
 
@@ -34,3 +34,10 @@ Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes
   - Open question 1b (bound late upgrades to the current turn) is pending. Step 3c is planned with the recommended answer (`sinceIso` from `findLatestTaskStart`, pending rows before expired).
 - After merge: the user re-runs `npm run hooks:install` to register Claude `SubagentStop`, and the PR says it closes #4 and #1 part 2.
 - 2026-12-19: User deferred open question 1b ("leave it for later"). Steps 1 to 3b do not depend on it. Before writing the task file for step 3c, ask the user for 1b and record the answer here.
+- 2026-12-19: The user asked to run further steps in parallel, with minimal rework accepted. Running now: step 1 (verify), and builders for 2 (without E1; E1 is added after step 1 merges), 3b, 5 and 6. 3a, 3c and 4 wait on step 2. Expected merge conflicts, resolved by the orchestrator: `claudeApproval.ts` and its test (2 and 3b both create them), `AGENTS.md` (5 and 6, different hunks).
+- 2026-12-19: Probe P1 to P4 (3b), counts and shapes only:
+  - P1: 17 project folders, 66 main transcripts, 305 subagent transcript files. Main: `<projects>/<folder>/<session_id>.jsonl`. Subagent: `<projects>/<folder>/<session_id>/subagents/agent-<agent_id>.jsonl`. The folder name is the project path with each non-alphanumeric character as `-` (for example `/a/b` gives `-a-b`).
+  - P2: a rejected call is a row `type: user` with `message.content[]` item `{type: tool_result, tool_use_id, content, is_error}`. `content` is a string with the fixed prefix `The user doesn't want to proceed with this tool use` (86 of 86 rows, none without the prefix). `is_error` is true in 79 and absent in 7. Top-level `toolUseResult` is a string in 52, an object in 4, missing in 30. So the reader relies on the prefix and `tool_use_id` only.
+  - P3: subagent `tool_use` rows are in the subagent file (12989), none in the main file as sidechain rows (0). All 41566 subagent rows carry `agentId`. 41 of the rejections are in subagent files, 45 in main files.
+  - P4: 55 of 55 subagent approvals have `transcript_path` pointing at the MAIN transcript, none at a subagent file. The reader therefore derives the subagent file from the main path and `agent_id`.
+- 2026-12-19: Probe for step 5: `claude` 2.1.337. `--model`, `--setting-sources` and `--settings` exist. `--max-budget-usd` works only with `--print`, so there is no enforced cap (prompts stay minimal, per Q6). `tmux` is not installed; `script` is, so the pty driver uses `script`. `~/.claude.json` has `projects` keyed by absolute path. Isolation: `--setting-sources project,local`.
