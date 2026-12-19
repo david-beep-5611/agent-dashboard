@@ -185,3 +185,389 @@ test('a missing part table still returns messages with empty content', () => {
     ['assistant', '']
   ]);
 });
+
+// ---- v2 adapter ----
+
+// Fixture: only the v2 columns that are read. `withParts: false` leaves out session_part.
+function createV2Schema(db: DatabaseSync, opts: { withParts?: boolean; withMessages?: boolean } = {}): void {
+  db.exec(`
+    CREATE TABLE session_v2 (
+      id TEXT PRIMARY KEY,
+      parent_id TEXT,
+      directory TEXT,
+      title TEXT,
+      model TEXT,
+      tokens_input INTEGER,
+      tokens_output INTEGER,
+      time_created INTEGER,
+      time_updated INTEGER,
+      time_archived INTEGER,
+      time_busy INTEGER,
+      time_idle INTEGER,
+      idle_outcome TEXT
+    );
+  `);
+  if (opts.withMessages !== false) {
+    db.exec(`
+      CREATE TABLE session_message (
+        id TEXT PRIMARY KEY,
+        session_id TEXT,
+        type TEXT,
+        seq INTEGER,
+        time_created INTEGER,
+        data TEXT
+      );
+    `);
+  }
+  if (opts.withParts !== false) {
+    db.exec(`
+      CREATE TABLE session_part (
+        message_id TEXT,
+        session_id TEXT,
+        ordinal INTEGER,
+        type TEXT,
+        data TEXT
+      );
+    `);
+  }
+}
+
+interface V2SessionRow {
+  id: string;
+  parent_id?: string | null;
+  directory?: string;
+  title?: string | null;
+  model?: string | null;
+  tokens_input?: number;
+  tokens_output?: number;
+  time_created?: number;
+  time_updated?: number;
+  time_archived?: number | null;
+  time_busy?: number | null;
+  time_idle?: number | null;
+  idle_outcome?: string | null;
+}
+
+function insertV2Session(db: DatabaseSync, s: V2SessionRow): void {
+  db.prepare(`
+    INSERT INTO session_v2 (id, parent_id, directory, title, model, tokens_input, tokens_output,
+                            time_created, time_updated, time_archived, time_busy, time_idle, idle_outcome)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    s.id,
+    s.parent_id ?? null,
+    s.directory ?? '/work',
+    s.title === undefined ? 'title' : s.title,
+    s.model === undefined ? '{"id":"m"}' : s.model,
+    s.tokens_input ?? 0,
+    s.tokens_output ?? 0,
+    s.time_created ?? 0,
+    s.time_updated ?? 0,
+    s.time_archived ?? null,
+    s.time_busy ?? null,
+    s.time_idle ?? null,
+    s.idle_outcome ?? null
+  );
+}
+
+function insertV2Message(db: DatabaseSync, id: string, sessionId: string, type: string, seq: number, timeCreated: number, data: unknown): void {
+  db.prepare(`INSERT INTO session_message (id, session_id, type, seq, time_created, data) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(id, sessionId, type, seq, timeCreated, typeof data === 'string' ? data : JSON.stringify(data));
+}
+
+function insertV2Part(db: DatabaseSync, messageId: string, sessionId: string, ordinal: number, type: string, data: unknown): void {
+  db.prepare(`INSERT INTO session_part (message_id, session_id, ordinal, type, data) VALUES (?, ?, ?, ?, ?)`)
+    .run(messageId, sessionId, ordinal, type, JSON.stringify(data));
+}
+
+test('v2 tables win over a legacy session table that has rows', () => {
+  const db = inMemoryDb();
+  createLegacySchema(db);
+  createV2Schema(db);
+  insertSession(db, { id: 'legacy_1', time_updated: 999 });
+  insertV2Session(db, { id: 'v2_1', time_updated: 10 });
+
+  const ids = openCodeStore(db).sessions({ includeArchived: false }).map((s) => s.id);
+  assert.deepEqual(ids, ['v2_1']);
+});
+
+test('session_v2 without session_message is not the v2 adapter', () => {
+  const db = inMemoryDb();
+  createV2Schema(db, { withMessages: false });
+  insertV2Session(db, { id: 'v2_1' });
+  assert.deepEqual(openCodeStore(db).sessions({ includeArchived: false }), []);
+
+  const withLegacy = inMemoryDb();
+  createLegacySchema(withLegacy);
+  createV2Schema(withLegacy, { withMessages: false });
+  insertSession(withLegacy, { id: 'legacy_1' });
+  insertV2Session(withLegacy, { id: 'v2_1' });
+  assert.deepEqual(openCodeStore(withLegacy).sessions({ includeArchived: false }).map((s) => s.id), ['legacy_1']);
+});
+
+test('v2 sessions never include subagent sessions, with or without archived', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Session(db, { id: 'parent', time_updated: 10 });
+  insertV2Session(db, { id: 'child', parent_id: 'parent', time_updated: 20 });
+  insertV2Session(db, { id: 'old_child', parent_id: 'parent', time_updated: 30, time_archived: 5 });
+
+  const store = openCodeStore(db);
+  assert.deepEqual(store.sessions({ includeArchived: false }).map((s) => s.id), ['parent']);
+  assert.deepEqual(store.sessions({ includeArchived: true }).map((s) => s.id), ['parent']);
+});
+
+test('v2 archived filter and limit', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Session(db, { id: 's1', time_updated: 100 });
+  insertV2Session(db, { id: 's2', time_updated: 300 });
+  insertV2Session(db, { id: 's3', time_updated: 200, time_archived: 999 });
+  insertV2Session(db, { id: 's4', time_updated: 50 });
+
+  const store = openCodeStore(db);
+  assert.deepEqual(store.sessions({ includeArchived: false }).map((s) => s.id), ['s2', 's1', 's4']);
+  assert.deepEqual(store.sessions({ includeArchived: true }).map((s) => s.id), ['s2', 's3', 's1', 's4']);
+  assert.deepEqual(store.sessions({ limit: 2, includeArchived: false }).map((s) => s.id), ['s2', 's1']);
+});
+
+test('v2 sessions are ordered by the normalized time, then id', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Session(db, { id: 'recent_update', time_updated: 500 });
+  insertV2Session(db, { id: 'recent_idle', time_updated: 100, time_idle: 900 });
+  insertV2Session(db, { id: 'recent_busy', time_updated: 100, time_busy: 700, time_idle: 600 });
+  insertV2Session(db, { id: 'b_tie', time_updated: 50 });
+  insertV2Session(db, { id: 'a_tie', time_updated: 50 });
+
+  const sessions = openCodeStore(db).sessions({ includeArchived: false });
+  assert.deepEqual(sessions.map((s) => [s.id, s.time_updated]), [
+    ['recent_idle', 900],
+    ['recent_busy', 700],
+    ['recent_update', 500],
+    ['a_tie', 50],
+    ['b_tie', 50]
+  ]);
+  // limit is applied after the normalized ordering
+  assert.deepEqual(openCodeStore(db).sessions({ limit: 1, includeArchived: false }).map((s) => s.id), ['recent_idle']);
+});
+
+test('v2 null title and null model map to empty strings; the rest is copied', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Session(db, { id: 'a', title: null, model: null, directory: '/abs/dir', tokens_input: 7, tokens_output: 9, time_created: 11 });
+  insertV2Session(db, { id: 'b', title: 'T', model: '{"id":"x"}', time_updated: -1 });
+
+  const [a] = openCodeStore(db).sessions({ includeArchived: false }).filter((s) => s.id === 'a');
+  assert.equal(a.title, '');
+  assert.equal(a.model, '');
+  assert.equal(a.directory, '/abs/dir');
+  assert.equal(a.tokens_input, 7);
+  assert.equal(a.tokens_output, 9);
+  assert.equal(a.time_created, 11);
+  assert.equal(a.time_archived, null);
+
+  const [b] = openCodeStore(db).sessions({ includeArchived: false }).filter((s) => s.id === 'b');
+  assert.equal(b.title, 'T');
+  assert.equal(b.model, '{"id":"x"}');
+});
+
+test('v2 activity.busy follows time_busy and time_idle', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Session(db, { id: 'busy_no_idle', time_busy: 100 });
+  insertV2Session(db, { id: 'busy_after_idle', time_busy: 200, time_idle: 100 });
+  insertV2Session(db, { id: 'idle_equal', time_busy: 100, time_idle: 100 });
+  insertV2Session(db, { id: 'idle_after', time_busy: 100, time_idle: 200 });
+  insertV2Session(db, { id: 'never_busy', time_idle: 100 });
+  insertV2Session(db, { id: 'fresh' });
+
+  const busy = Object.fromEntries(
+    openCodeStore(db).sessions({ includeArchived: false }).map((s) => [s.id, s.activity?.busy])
+  );
+  assert.deepEqual(busy, {
+    busy_no_idle: true,
+    busy_after_idle: true,
+    idle_equal: false,
+    idle_after: false,
+    never_busy: false,
+    fresh: false
+  });
+});
+
+test('v2 activity.outcome maps known values only', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Session(db, { id: 'ok', idle_outcome: 'succeeded' });
+  insertV2Session(db, { id: 'bad', idle_outcome: 'failed' });
+  insertV2Session(db, { id: 'int', idle_outcome: 'interrupted' });
+  insertV2Session(db, { id: 'weird', idle_outcome: 'exploded' });
+  insertV2Session(db, { id: 'none', idle_outcome: null });
+
+  const outcome = Object.fromEntries(
+    openCodeStore(db).sessions({ includeArchived: false }).map((s) => [s.id, s.activity?.outcome])
+  );
+  assert.deepEqual(outcome, {
+    ok: 'succeeded',
+    bad: 'failed',
+    int: 'interrupted',
+    weird: undefined,
+    none: undefined
+  });
+});
+
+test('v2 activity.lastActiveAt equals the normalized time_updated', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Session(db, { id: 'a', time_updated: 100, time_idle: 400, time_busy: 300 });
+  insertV2Session(db, { id: 'b', time_updated: 800, time_idle: 400 });
+
+  const sessions = openCodeStore(db).sessions({ includeArchived: false });
+  for (const s of sessions) assert.equal(s.activity?.lastActiveAt, s.time_updated);
+  assert.deepEqual(sessions.map((s) => [s.id, s.time_updated]), [['b', 800], ['a', 400]]);
+});
+
+test('v2 messages come back in seq order even when inserted out of order, with time_created as timestamp', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Message(db, 'm3', 'ses_1', 'user', 3, 300, { text: 'third' });
+  insertV2Message(db, 'm1', 'ses_1', 'user', 1, 900, { text: 'first' });
+  insertV2Message(db, 'm2', 'ses_1', 'user', 2, 100, { text: 'second' });
+
+  const messages = openCodeStore(db).messages('ses_1');
+  assert.deepEqual(messages.map((m) => [m.content, m.timestamp]), [
+    ['first', 900],
+    ['second', 100],
+    ['third', 300]
+  ]);
+});
+
+test('v2 user text is inline and trimmed; non-string text gives empty content', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Message(db, 'm1', 'ses_1', 'user', 1, 100, { text: '  hello  ' });
+  insertV2Message(db, 'm2', 'ses_1', 'user', 2, 200, { text: 42 });
+  insertV2Message(db, 'm3', 'ses_1', 'user', 3, 300, {});
+
+  const messages = openCodeStore(db).messages('ses_1');
+  assert.deepEqual(messages.map((m) => [m.role, m.content]), [
+    ['user', 'hello'],
+    ['user', ''],
+    ['user', '']
+  ]);
+});
+
+test('v2 assistant text joins inline text entries in order and skips reasoning and tool entries', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Message(db, 'm1', 'ses_1', 'assistant', 1, 100, {
+    content: [
+      { type: 'reasoning', text: 'thinking' },
+      { type: 'text', text: ' one ' },
+      { type: 'tool', name: 'bash', text: 'not text' },
+      { type: 'text', text: '   ' },
+      { type: 'text', text: 'two' },
+      { type: 'text', text: 7 }
+    ],
+    time: { created: 100, completed: 150 }
+  });
+
+  const [message] = openCodeStore(db).messages('ses_1');
+  assert.equal(message.role, 'assistant');
+  assert.equal(message.content, 'one\ntwo');
+  assert.equal(message.completed, 150);
+});
+
+test('v2 inline text comes before part text, parts ordered by ordinal and grouped by message', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Message(db, 'm1', 'ses_1', 'assistant', 1, 100, { content: [{ type: 'text', text: 'inline' }], time: { completed: 1 } });
+  insertV2Message(db, 'm2', 'ses_1', 'assistant', 2, 200, { content: [], time: { completed: 2 } });
+  insertV2Part(db, 'm1', 'ses_1', 2, 'text', { type: 'text', text: 'part b' });
+  insertV2Part(db, 'm2', 'ses_1', 1, 'text', { type: 'text', text: 'other message' });
+  insertV2Part(db, 'm1', 'ses_1', 1, 'text', { type: 'text', text: ' part a ' });
+  insertV2Part(db, 'm1', 'ses_1', 3, 'reasoning', { type: 'reasoning', text: 'ignored' });
+  insertV2Part(db, 'm1', 'ses_2', 4, 'text', { type: 'text', text: 'wrong session' });
+
+  const messages = openCodeStore(db).messages('ses_1');
+  assert.deepEqual(messages.map((m) => m.content), ['inline\npart a\npart b', 'other message']);
+});
+
+test('v2 assistant message with no text keeps completed and has empty content', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Message(db, 'm1', 'ses_1', 'assistant', 1, 100, {
+    content: [{ type: 'tool', name: 'bash' }],
+    time: { created: 100, completed: 4242 }
+  });
+  insertV2Message(db, 'm2', 'ses_1', 'assistant', 2, 200, { content: [], time: { completed: 0 } });
+  insertV2Message(db, 'm3', 'ses_1', 'assistant', 3, 300, { content: 'not an array', time: { completed: 'x' } });
+
+  const messages = openCodeStore(db).messages('ses_1');
+  assert.deepEqual(messages.map((m) => [m.role, m.content, m.completed]), [
+    ['assistant', '', 4242],
+    ['assistant', '', undefined],
+    ['assistant', '', undefined]
+  ]);
+});
+
+test('v2 messages of other types are dropped so they cannot hide a turn completion', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Message(db, 'm1', 'ses_1', 'user', 1, 100, { text: 'task' });
+  insertV2Message(db, 'm2', 'ses_1', 'assistant', 2, 200, { content: [{ type: 'text', text: 'done' }], time: { completed: 250 } });
+  insertV2Message(db, 'm3', 'ses_1', 'idle', 3, 300, { outcome: 'succeeded' });
+  insertV2Message(db, 'm4', 'ses_1', 'system', 4, 400, { text: 'sys' });
+  insertV2Message(db, 'm5', 'ses_1', 'synthetic', 5, 500, { text: 'synth' });
+  insertV2Message(db, 'm6', 'ses_1', 'compaction', 6, 600, { summary: 's' });
+  insertV2Message(db, 'm7', 'ses_1', 'agent-switched', 7, 700, {});
+  insertV2Message(db, 'm8', 'ses_1', 'model-switched', 8, 800, {});
+  insertV2Message(db, 'm9', 'ses_1', 'brand-new-type', 9, 900, { text: 'future' });
+
+  const messages = openCodeStore(db).messages('ses_1');
+  assert.deepEqual(messages.map((m) => m.role), ['user', 'assistant']);
+});
+
+test('v2 malformed data JSON gives empty defaults and never throws', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Message(db, 'm1', 'ses_1', 'user', 1, 100, '{not json');
+  insertV2Message(db, 'm2', 'ses_1', 'assistant', 2, 200, '{still not json');
+  insertV2Message(db, 'm3', 'ses_1', 'assistant', 3, 300, '[1,2,3]');
+
+  const messages = openCodeStore(db).messages('ses_1');
+  assert.deepEqual(messages.map((m) => [m.role, m.content, m.completed]), [
+    ['user', '', undefined],
+    ['assistant', '', undefined],
+    ['assistant', '', undefined]
+  ]);
+});
+
+test('v2 without a session_part table still returns inline text', () => {
+  const db = inMemoryDb();
+  createV2Schema(db, { withParts: false });
+  insertV2Message(db, 'm1', 'ses_1', 'user', 1, 100, { text: 'task' });
+  insertV2Message(db, 'm2', 'ses_1', 'assistant', 2, 200, { content: [{ type: 'text', text: 'reply' }], time: { completed: 250 } });
+
+  const messages = openCodeStore(db).messages('ses_1');
+  assert.deepEqual(messages.map((m) => [m.role, m.content]), [['user', 'task'], ['assistant', 'reply']]);
+});
+
+test('v2 messages of another session are not returned', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Message(db, 'm1', 'ses_1', 'user', 1, 100, { text: 'mine' });
+  insertV2Message(db, 'm2', 'ses_2', 'user', 1, 100, { text: 'theirs' });
+
+  assert.deepEqual(openCodeStore(db).messages('ses_1').map((m) => m.content), ['mine']);
+});
+
+test('v2 session_part query failure means no parts, inline text is kept', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Message(db, 'm1', 'ses_1', 'assistant', 1, 100, { content: [{ type: 'text', text: 'inline' }], time: { completed: 5 } });
+  const store = openCodeStore(db);
+  db.exec('DROP TABLE session_part');
+
+  assert.deepEqual(store.messages('ses_1').map((m) => m.content), ['inline']);
+});

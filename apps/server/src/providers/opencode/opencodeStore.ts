@@ -10,6 +10,8 @@ export interface OpenCodeSession {
   tokens_input: number;
   tokens_output: number;
   model: string;
+  // v2 only: derived from time_busy / time_idle / idle_outcome.
+  activity?: { busy: boolean; outcome?: 'succeeded' | 'failed' | 'interrupted'; lastActiveAt: number };
 }
 
 export interface OpenCodeMessage {
@@ -43,12 +45,13 @@ const emptyStore: OpenCodeStore = {
   messages: () => []
 };
 
-// Detect which set of tables is present. Today only the legacy adapter exists;
-// the next step adds a v2 branch before the legacy one.
+// Detect which set of tables is present. v2 wins over legacy when both exist.
 function detectStore(db: DatabaseSync): OpenCodeStore {
   try {
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all() as Array<{ name: string }>;
-    if (tables.some((table) => table.name === 'session')) return legacyStore(db);
+    const names = new Set(tables.map((table) => table.name));
+    if (names.has('session_v2') && names.has('session_message')) return v2Store(db, names.has('session_part'));
+    if (names.has('session')) return legacyStore(db);
   } catch {
     // Detection failed: fall back to an empty store.
   }
@@ -140,4 +143,147 @@ function partText(data: string): string {
   const part = parseJson(data);
   if (part.type !== 'text' || typeof part.text !== 'string') return '';
   return String(part.text).trim();
+}
+
+// ---- v2 adapter ----
+
+export interface V2SessionRow {
+  id: string;
+  title: string | null;
+  directory: string;
+  model: string | null;
+  tokens_input: number;
+  tokens_output: number;
+  time_created: number;
+  time_updated: number | null;
+  time_archived: number | null;
+  time_busy: number | null;
+  time_idle: number | null;
+  idle_outcome: string | null;
+}
+
+export interface V2MessageRow {
+  type: string;
+  time_created: number;
+  data: string;
+}
+
+const KNOWN_OUTCOMES = ['succeeded', 'failed', 'interrupted'] as const;
+
+export function mapV2Session(row: V2SessionRow): OpenCodeSession {
+  const updated = Math.max(Number(row.time_updated ?? 0), Number(row.time_busy ?? 0), Number(row.time_idle ?? 0));
+  const busy = row.time_busy != null && (row.time_idle == null || row.time_idle < row.time_busy);
+  const outcome = KNOWN_OUTCOMES.find((known) => known === row.idle_outcome);
+  return {
+    id: row.id,
+    title: row.title ?? '',
+    directory: row.directory,
+    time_created: row.time_created,
+    time_updated: updated,
+    time_archived: row.time_archived,
+    tokens_input: row.tokens_input,
+    tokens_output: row.tokens_output,
+    model: row.model ?? '',
+    activity: { busy, outcome, lastActiveAt: updated }
+  };
+}
+
+// Only user and assistant messages are kept. Other types (idle, system, synthetic, ...)
+// often follow the last assistant message of a turn and would hide its completion from history.
+export function mapV2Message(row: V2MessageRow, partTexts: string[]): OpenCodeMessage | undefined {
+  if (row.type !== 'user' && row.type !== 'assistant') return undefined;
+  const data = parseJson(row.data);
+  const timestamp = Number(row.time_created);
+
+  if (row.type === 'user') {
+    return { role: 'user', content: typeof data.text === 'string' ? data.text.trim() : '', timestamp };
+  }
+
+  const texts: string[] = [];
+  if (Array.isArray(data.content)) {
+    for (const entry of data.content) {
+      if (entry && typeof entry === 'object' && (entry as { type?: unknown }).type === 'text'
+        && typeof (entry as { text?: unknown }).text === 'string') {
+        texts.push((entry as { text: string }).text);
+      }
+    }
+  }
+  texts.push(...partTexts);
+
+  const time = data.time && typeof data.time === 'object' ? data.time as { completed?: unknown } : undefined;
+  const completed = Number(time?.completed ?? NaN);
+  return {
+    role: 'assistant',
+    content: texts.map((text) => text.trim()).filter((text) => text !== '').join('\n'),
+    timestamp,
+    completed: Number.isFinite(completed) && completed > 0 ? completed : undefined
+  };
+}
+
+// One query for the whole session; a missing or failing part table means no parts.
+function loadV2PartTexts(db: DatabaseSync, sessionId: string): Map<string, string[]> {
+  const result = new Map<string, string[]>();
+  try {
+    const parts = db.prepare(`
+      SELECT message_id, data
+      FROM session_part
+      WHERE session_id = ? AND type = 'text'
+      ORDER BY ordinal ASC
+    `).all(sessionId) as Array<{ message_id: string; data: string }>;
+    for (const part of parts) {
+      const text = partText(part.data);
+      if (text === '') continue;
+      const list = result.get(part.message_id) ?? [];
+      list.push(text);
+      result.set(part.message_id, list);
+    }
+  } catch {
+    // No parts.
+  }
+  return result;
+}
+
+function v2Store(db: DatabaseSync, hasParts: boolean): OpenCodeStore {
+  return {
+    sessions(opts) {
+      try {
+        const normalized = 'MAX(COALESCE(time_updated, 0), COALESCE(time_busy, 0), COALESCE(time_idle, 0))';
+        const sql = `
+          SELECT id, title, directory, model, tokens_input, tokens_output, time_created,
+                 time_updated, time_archived, time_busy, time_idle, idle_outcome
+          FROM session_v2
+          WHERE parent_id IS NULL
+          ${opts.includeArchived ? '' : 'AND time_archived IS NULL'}
+          ORDER BY ${normalized} DESC, id ASC
+          ${opts.limit === undefined ? '' : 'LIMIT ?'}
+        `;
+        const rows = (opts.limit === undefined ? db.prepare(sql).all() : db.prepare(sql).all(opts.limit)) as unknown as V2SessionRow[];
+        return rows.map(mapV2Session);
+      } catch (error) {
+        console.error('Failed to get OpenCode sessions:', error);
+        return [];
+      }
+    },
+
+    messages(sessionId) {
+      try {
+        const rows = db.prepare(`
+          SELECT id, type, time_created, data
+          FROM session_message
+          WHERE session_id = ?
+          ORDER BY seq ASC
+        `).all(sessionId) as unknown as Array<V2MessageRow & { id: string }>;
+        const partTexts = hasParts ? loadV2PartTexts(db, sessionId) : new Map<string, string[]>();
+        const messages: OpenCodeMessage[] = [];
+        for (const row of rows) {
+          const message = mapV2Message(row, partTexts.get(row.id) ?? []);
+          if (message) messages.push(message);
+        }
+        return messages;
+      } catch (error) {
+        console.error('Failed to get OpenCode session messages:', error);
+        return [];
+      }
+    }
+  };
 }
