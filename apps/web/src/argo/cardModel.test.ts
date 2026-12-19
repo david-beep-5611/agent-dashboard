@@ -4,12 +4,14 @@ import type { AgentStatus, ApprovalRequest, DashboardSnapshot, WsMessage } from 
 import {
   applyLiveMessage,
   applyResolvedApproval,
+  approvalRowLabel,
   buildSessionCards,
   cardTone,
   formatElapsed,
   isRecentFinishedClaude,
   normalizeCardAgents,
   providerIconPath,
+  removeApproval,
   statusLabel
 } from './cardModel';
 
@@ -586,4 +588,41 @@ test('applyResolvedApproval is unchanged for Grok even when another row of that 
   const result = applyResolvedApproval(current, { ...second, status: 'approved', resolvedAt: isoAgo(0) });
 
   assert.equal(result.agents.find((item) => item.id === 'grok-1')?.status, 'running');
+});
+
+test('approvalRowLabel gives the subagent type, else subagent for an id only, else undefined', () => {
+  assert.equal(approvalRowLabel(approval({ subagentId: 'sa', subagentType: 'builder' })), 'builder');
+  assert.equal(approvalRowLabel(approval({ subagentId: 'sa' })), 'subagent');
+  assert.equal(approvalRowLabel(approval()), undefined);
+  assert.equal(approvalRowLabel(approval({ subagentId: 'sa', subagentType: '' })), 'subagent');
+  assert.equal(approvalRowLabel(approval({ subagentId: '', subagentType: '' })), undefined);
+  assert.equal(approvalRowLabel(approval({ subagentId: 5 as unknown as string })), undefined);
+  assert.equal(approvalRowLabel(approval({ subagentType: 7 as unknown as string })), undefined);
+});
+
+test('an approval question carries label only for subagent rows', () => {
+  const agent = claude({ status: 'waiting_approval' });
+  const main = approval({ id: 'main', createdAt: isoAgo(3000) });
+  const sub = approval({ id: 'sub', subagentId: 'sa', subagentType: 'reviewer', createdAt: isoAgo(2000) });
+  const [card] = buildSessionCards([agent], [main, sub]);
+  const [mainQuestion, subQuestion] = card.questions;
+  assert.equal(mainQuestion.kind, 'approval');
+  assert.equal('label' in mainQuestion, false);
+  assert.equal(subQuestion.kind === 'approval' ? subQuestion.label : undefined, 'reviewer');
+});
+
+test('removeApproval removes only the named row and keeps agents untouched', () => {
+  const agent = claude({ status: 'waiting_approval' });
+  const one = approval({ id: 'one' });
+  const two = approval({ id: 'two', subagentId: 'sa' });
+  const before = snapshot([agent], [one, two]);
+  const after = removeApproval(before, 'one');
+  assert.deepEqual(after.approvals.map((item) => item.id), ['two']);
+  assert.equal(after.agents, before.agents);
+  assert.equal(before.approvals.length, 2);
+});
+
+test('removeApproval returns the same snapshot object when the id is absent', () => {
+  const before = snapshot([claude()], [approval({ id: 'one' })]);
+  assert.equal(removeApproval(before, 'missing'), before);
 });

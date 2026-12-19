@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, X } from 'lucide-react';
 import type { DashboardSnapshot, WsMessage } from '@agent-monitor/shared';
-import { connectWs, fetchSnapshot, resolveApproval } from '../api';
+import { connectWs, fetchSnapshot, resolveApprovalIfPending } from '../api';
 import { emptySnapshot, normalizeSnapshot } from '../agentModel';
 import {
   applyLiveMessage,
@@ -10,6 +10,7 @@ import {
   formatElapsed,
   normalizeCardAgents,
   providerIconPath,
+  removeApproval,
   type CardQuestion,
   type SessionCard
 } from './cardModel';
@@ -54,8 +55,11 @@ export function ArgoApp() {
   async function onResolve(id: string, action: ResolveAction) {
     setBusy((current) => new Set(current).add(id));
     try {
-      const resolved = await resolveApproval(id, action);
-      setSnapshot((current) => applyResolvedApproval(current, resolved));
+      const resolved = await resolveApprovalIfPending(id, action);
+      // undefined: the row was answered elsewhere, so just drop it.
+      setSnapshot((current) => resolved
+        ? applyResolvedApproval(current, resolved)
+        : removeApproval(current, id));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -171,11 +175,14 @@ function QuestionView({ question, busy, onResolve }: {
     );
   }
 
-  const { approval, actionable } = question;
+  const { approval, actionable, label } = question;
   const pending = busy.has(approval.id);
   return (
     <div className="argo-question argo-question-approval">
-      <div className="argo-question-tool">{approval.toolName}</div>
+      <div className="argo-question-tool">
+        {approval.toolName}
+        {label ? <span className="argo-question-agent">{label}</span> : null}
+      </div>
       <p className="argo-question-summary">{approval.summary}</p>
       {actionable ? (
         <div className="argo-question-actions">

@@ -1,9 +1,9 @@
 import type { ApprovalRequest, DashboardSnapshot, HistoryDetail, HistoryProviderFilter, TaskHistory, WsMessage } from '@agent-monitor/shared';
 import { openLiveConnection, type WsLike } from './wsConnection';
 
-const apiBase = import.meta.env.VITE_API_BASE ?? 'http://127.0.0.1:8787';
+const apiBase = import.meta.env?.VITE_API_BASE ?? 'http://127.0.0.1:8787';
 const wsBase = apiBase.replace(/^http/, 'ws');
-const token = import.meta.env.VITE_AGENT_MONITOR_TOKEN ?? '';
+const token = import.meta.env?.VITE_AGENT_MONITOR_TOKEN ?? '';
 
 const authHeaders = token ? { authorization: `Bearer ${token}` } : undefined;
 
@@ -85,6 +85,14 @@ export async function deleteHistorySession(sessionId: string): Promise<DeleteHis
 
 export async function resolveApproval(id: string, action: 'approve' | 'reject'): Promise<ApprovalRequest> {
   const response = await fetch(`${apiBase}/api/approvals/${id}/${action}`, { method: 'POST', headers: authHeaders });
+  if (!response.ok) throw new Error(`Approval update failed: ${response.status}`);
+  return response.json();
+}
+
+// Like resolveApproval, but a 404 (the row was already answered elsewhere) returns undefined.
+export async function resolveApprovalIfPending(id: string, action: 'approve' | 'reject'): Promise<ApprovalRequest | undefined> {
+  const response = await fetch(`${apiBase}/api/approvals/${id}/${action}`, { method: 'POST', headers: authHeaders });
+  if (response.status === 404) return undefined;
   if (!response.ok) throw new Error(`Approval update failed: ${response.status}`);
   return response.json();
 }
