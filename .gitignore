@@ -1,5 +1,5 @@
-# Dependencies
-node_modules/
+# Dependencies (no trailing slash: also ignores the node_modules link in worktrees)
+node_modules
 
 # Build output
 apps/server/dist/
