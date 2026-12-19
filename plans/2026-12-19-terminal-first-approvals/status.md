@@ -3,11 +3,11 @@
 Updated: 2026-12-19 by planner
 
 - [x] 1. Forwarder and decision semantics (Q3, Q4)
-- [~] 2. Subagent identity and the waiting rule (Q2, closes #4)
-- [ ] 3a. Outcome fields (Q7, database and API only)
+- [x] 2. Subagent identity and the waiting rule (Q2, closes #4)
+- [~] 3a. Outcome fields (Q7, database and API only)
 - [x] 3b. Transcript rejection reader (probe P1-P4 first)
 - [ ] 3c. Terminal-answer detection and release (Q7b, closes #1 part 2)
-- [ ] 4. Card UI: subagent labels and stale clicks
+- [~] 4. Card UI: subagent labels and stale clicks
 - [~] 5. E2 live harness and acceptance (probe first; live run only after the user's go)
 - [x] 6. Instruction cleanup (Q11)
 
@@ -44,3 +44,6 @@ Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes
 - 2026-12-19: Step 1 done. Unit 273 (270 pass, 3 todo), system 17/17, e2e 13/13 (5 new), `claudeDecision` unit 6/6, typecheck and build ok. Reviewer: approve. Deviation: E1 case (c) starts its own stack, because Vite's API base is fixed at startup. The router still computes `decisionStatus` for Claude without using it (harmless).
 - 2026-12-19: Step 3b done. Unit 297 (294 pass, 3 todo), system 17/17, 24 new tests in `claudeTranscript.test.ts` and `claudeApproval.test.ts`. Reviewer: approve. `isUserRejectedCall` reads only the subagent file for a subagent call (P3/P4) and uses the last matching `tool_use`. Left open: the cache re-parses a growing file in full on each change, as the plan accepts.
 - 2026-12-19: Step 6 done. Two line deletions. Unit 267 (264 pass, 3 todo), system 17/17. Reviewer: approve. Note: AGENTS.md A.3 is gone on this branch, but the dashboard port check stays a manual habit until this plan is merged and the user re-runs the hook install.
+- 2026-12-19: Step 2 done (E1 added after step 1 merged). Unit 322 (319 pass, 3 todo), system 17/17, e2e 14/14 (1 new: three held approvals on one card). Reviewer: approve. Deviations: the Claude waiting rule is skipped for `finished` and `error` events, so a Stop gives `finished` (rows left behind are closed by step 3c); `agent.approval` is not stored in the database (no column), it lives in the in-memory card only. `claudeApproval.ts` merged with step 3b by hand.
+- 2026-12-19: Step 5 built and merged, status stays `[~]` until the live acceptance run. Reviewer: approve. Offline: `test:live` 16 tests, 12 pass, 4 skipped. Deviations: an extra offline test file `tests/live/scratch.live.test.ts`; `Terminal.waitQuiet`; `removeProjectEntry` takes an optional test-hook argument. Open points for the live run: `stop()` signals only the `script` process, so a surviving `claude` child could rewrite `~/.claude.json` after cleanup (wait for the process to exit before cleanup if the run shows it); the temp-file write in `removeProjectEntry` sits outside its try (a write failure could leave one temp file); the UI patterns in L1 to L4 are guesses (fix in step 05b if needed).
+- 2026-12-19: Steps 3a and 4 run in parallel (disjoint files except `tests/e2e/approvals.e2e.test.ts`, merged by hand).
