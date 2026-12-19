@@ -5,6 +5,7 @@ import type { ChildProcess } from 'node:child_process';
 
 export const ESC = '\u001b';
 export const ENTER = '\r';
+export const DOWN = '\u001b[B';
 
 const SCREEN_CHARS = 20_000;
 // The raw buffer is kept larger than the screen so that escape sequences cut at
@@ -21,6 +22,27 @@ export function stripAnsi(text: string): string {
     .replace(/\u001b[()*+][0-9A-Za-z]/g, '')
     .replace(/\u001b[@-Z\\-_=>]/g, '')
     .replace(/\r/g, '');
+}
+
+// Removes every whitespace character. The TUI moves the cursor instead of
+// printing spaces, so the screen text can lose the spaces between words.
+export function squash(text: string): string {
+  return text.replace(/\s+/g, '');
+}
+
+// The keys that get past Claude Code's "trust this folder" dialog, from the screen
+// text. [] when the screen shows no dialog. The default option is "No, exit".
+export function trustDialogKeys(screen: string): string[] {
+  const squashed = squash(screen);
+  if (!squashed.includes('Itrustthisfolder')) return [];
+  if (squashed.includes('❯No')) return [DOWN, ENTER];
+  return [ENTER];
+}
+
+// The text that arrived between two screen snapshots, or undefined when `after`
+// does not start with `before` (the window slid): then nothing can be compared.
+export function newScreenText(before: string, after: string): string | undefined {
+  return after.startsWith(before) ? after.slice(before.length) : undefined;
 }
 
 const FAILURE_SCREEN_CHARS = 2000;
@@ -105,7 +127,7 @@ export function startTerminal(opts: TerminalOptions): Terminal {
       const deadline = Date.now() + timeoutMs;
       for (;;) {
         const text = screen();
-        if (pattern.test(text)) return text;
+        if (pattern.test(text) || pattern.test(squash(text))) return text;
         if (Date.now() >= deadline) {
           throw new Error(`timed out after ${timeoutMs}ms waiting for ${pattern}. Last screen:\n${text.slice(-400)}`);
         }
