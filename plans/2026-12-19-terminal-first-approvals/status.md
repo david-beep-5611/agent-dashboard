@@ -2,14 +2,14 @@
 
 Updated: 2026-12-19 by planner
 
-- [~] 1. Forwarder and decision semantics (Q3, Q4)
+- [x] 1. Forwarder and decision semantics (Q3, Q4)
 - [~] 2. Subagent identity and the waiting rule (Q2, closes #4)
 - [ ] 3a. Outcome fields (Q7, database and API only)
-- [~] 3b. Transcript rejection reader (probe P1-P4 first)
+- [x] 3b. Transcript rejection reader (probe P1-P4 first)
 - [ ] 3c. Terminal-answer detection and release (Q7b, closes #1 part 2)
 - [ ] 4. Card UI: subagent labels and stale clicks
 - [~] 5. E2 live harness and acceptance (probe first; live run only after the user's go)
-- [~] 6. Instruction cleanup (Q11)
+- [x] 6. Instruction cleanup (Q11)
 
 Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes)
 
@@ -41,3 +41,6 @@ Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes
   - P3: subagent `tool_use` rows are in the subagent file (12989), none in the main file as sidechain rows (0). All 41566 subagent rows carry `agentId`. 41 of the rejections are in subagent files, 45 in main files.
   - P4: 55 of 55 subagent approvals have `transcript_path` pointing at the MAIN transcript, none at a subagent file. The reader therefore derives the subagent file from the main path and `agent_id`.
 - 2026-12-19: Probe for step 5: `claude` 2.1.337. `--model`, `--setting-sources` and `--settings` exist. `--max-budget-usd` works only with `--print`, so there is no enforced cap (prompts stay minimal, per Q6). `tmux` is not installed; `script` is, so the pty driver uses `script`. `~/.claude.json` has `projects` keyed by absolute path. Isolation: `--setting-sources project,local`.
+- 2026-12-19: Step 1 done. Unit 273 (270 pass, 3 todo), system 17/17, e2e 13/13 (5 new), `claudeDecision` unit 6/6, typecheck and build ok. Reviewer: approve. Deviation: E1 case (c) starts its own stack, because Vite's API base is fixed at startup. The router still computes `decisionStatus` for Claude without using it (harmless).
+- 2026-12-19: Step 3b done. Unit 297 (294 pass, 3 todo), system 17/17, 24 new tests in `claudeTranscript.test.ts` and `claudeApproval.test.ts`. Reviewer: approve. `isUserRejectedCall` reads only the subagent file for a subagent call (P3/P4) and uses the last matching `tool_use`. Left open: the cache re-parses a growing file in full on each change, as the plan accepts.
+- 2026-12-19: Step 6 done. Two line deletions. Unit 267 (264 pass, 3 todo), system 17/17. Reviewer: approve. Note: AGENTS.md A.3 is gone on this branch, but the dashboard port check stays a manual habit until this plan is merged and the user re-runs the hook install.
