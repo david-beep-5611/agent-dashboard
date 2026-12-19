@@ -59,6 +59,11 @@ export function isVisibleAgent(agent: AgentStatus, rows?: AgentStatus[]): boolea
   return isBaseVisibleAgent(agent);
 }
 
+// An OpenCode TUI that has not created a session yet; it is idle, not asking for anything.
+export function isPendingSessionPlaceholder(agent: AgentStatus): boolean {
+  return agent.provider === 'opencode' && agent.metadata?.pendingSession === true;
+}
+
 function isBaseVisibleAgent(agent: AgentStatus): boolean {
   if (isStaleCodexSession(agent)) return false;
   return agent.status === 'running' ||

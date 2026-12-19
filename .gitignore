@@ -37,3 +37,8 @@ Thumbs.db
 task_plan.md
 findings.md
 progress.md
+
+# Added by ai-library install (machine-local: skill links and worktrees)
+.claude/skills/
+/worktrees/
+.claude/worktrees/

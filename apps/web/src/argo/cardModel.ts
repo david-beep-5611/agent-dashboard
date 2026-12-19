@@ -9,6 +9,7 @@ import type {
 import {
   isActionableApproval,
   isCurrentApproval,
+  isPendingSessionPlaceholder,
   isVisibleAgent,
   normalizeAgents,
   normalizeSnapshot,
@@ -121,7 +122,10 @@ export function buildSessionCards(agents: AgentStatus[], approvals: ApprovalRequ
       .filter((approval) => approval.agentId === agent.id)
       .sort((a, b) => compareCodeUnits(a.createdAt, b.createdAt));
     const questions: CardQuestion[] = agentApprovals.map(approvalQuestion);
-    if (agent.status === 'waiting_input') {
+    const placeholder = isPendingSessionPlaceholder(agent);
+    if (placeholder) {
+      // idle TUI with no session yet: nothing to ask
+    } else if (agent.status === 'waiting_input') {
       questions.push({ kind: 'input', text: agent.waitingFor || 'Waiting for input' });
     } else if (agent.status === 'waiting_approval' && agentApprovals.length === 0) {
       questions.push({ kind: 'input', text: agent.waitingFor || 'Waiting for approval in the terminal' });
@@ -133,8 +137,8 @@ export function buildSessionCards(agents: AgentStatus[], approvals: ApprovalRequ
       title: agent.name,
       location: cardLocation(agent),
       status: agent.status,
-      statusLabel: statusLabel(agent.status),
-      tone: cardTone(agent.status, questions.length),
+      statusLabel: placeholder ? 'Ready' : statusLabel(agent.status),
+      tone: placeholder ? 'idle' : cardTone(agent.status, questions.length),
       task: agent.task,
       tool: agent.waitingFor ?? agent.currentTool,
       since: agent.activeSince ?? agent.startedAt,

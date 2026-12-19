@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { Bell, Check, ChevronDown, Clock, Copy, Eye, Flame, History, Layers3, Moon, Play, RefreshCw, ScrollText, Search, ShieldAlert, Sparkles, Star, Sun, Terminal, Trash2, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import type { AgentState, AgentStatus, ApprovalRequest, DashboardSnapshot, TaskHistory, WsMessage } from '@agent-monitor/shared';
 import { connectWs, deleteHistory, deleteHistoryBatch, deleteHistorySession, fetchHistoryDetail, fetchSessionHistory, fetchSnapshot, resolveApproval, setHistoryFavorite, type HistoryDetail, type HistoryProviderFilter } from './api';
-import { emptySnapshot, isActionableApproval, isCurrentApproval, normalizeAgents, normalizeSnapshot, providerLabel, upsert } from './agentModel';
+import { emptySnapshot, isActionableApproval, isCurrentApproval, isPendingSessionPlaceholder, normalizeAgents, normalizeSnapshot, providerLabel, upsert } from './agentModel';
 
 type NotificationPermissionState = NotificationPermission | 'unsupported';
 type NotificationRuleKey = 'approval' | 'finished' | 'error' | 'waitingInput';
@@ -2045,7 +2045,7 @@ function agentIdentity(agent: AgentStatus): string {
 function buildStats(agents: AgentStatus[], approvals: ApprovalRequest[], snapshotStats: DashboardSnapshot['stats']) {
   return {
     running: agents.filter((agent) => agent.status === 'running').length,
-    waiting: approvals.length + agents.filter((agent) => agent.status === 'waiting_approval' || agent.status === 'waiting_input').length,
+    waiting: approvals.length + agents.filter((agent) => agent.status === 'waiting_approval' || (agent.status === 'waiting_input' && !isPendingSessionPlaceholder(agent))).length,
     finished: snapshotStats.todayFinished,
     error: snapshotStats.todayError
   };
@@ -2102,7 +2102,7 @@ function fullResultText(value?: string) {
 function maybeNotify(agent: AgentStatus, onClick?: (icon: string) => void) {
   if (agent.status === 'finished') notify('finished', `${agent.name} 已圆满`, agent.task || '事务已毕', completionNotificationKey(agent.id, agent.status, agent.finishedAt, agent.lastResult), onClick);
   if (agent.status === 'error') notify('error', `${agent.name} 生异象`, agent.lastResult || '行事未成', completionNotificationKey(agent.id, agent.status, agent.finishedAt, agent.lastResult), onClick);
-  if (agent.status === 'waiting_input') notify('waitingInput', `${agent.name} 待传言`, agent.waitingFor || '尚需应答', notificationKey(agent), onClick);
+  if (agent.status === 'waiting_input' && !isPendingSessionPlaceholder(agent)) notify('waitingInput', `${agent.name} 待传言`, agent.waitingFor || '尚需应答', notificationKey(agent), onClick);
 }
 
 function maybeNotifyHistory(row: TaskHistory, onClick?: (icon: string) => void) {

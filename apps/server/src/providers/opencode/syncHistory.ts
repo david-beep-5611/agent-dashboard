@@ -1,6 +1,6 @@
 import type { AgentEvent, TaskHistory } from '@agent-monitor/shared';
 import type { AppDatabase } from '../../db/Database.js';
-import type { OpenCodeMessage, OpenCodeProvider } from './OpenCodeProvider.js';
+import type { OpenCodeMessage, OpenCodeSession } from './opencodeStore.js';
 import { stableId } from '../../util/ids.js';
 import { cleanTaskText } from '../../util/taskText.js';
 import { serverConfig } from '../../config.js';
@@ -14,6 +14,9 @@ interface CompletedTurn {
   result: string;
   startedAt: number;
   endedAt: number;
+  // 'error' when the closing `idle` message of the turn says it failed (v2 only)
+  status: 'finished' | 'error';
+  error?: string;
 }
 
 interface TurnSlice {
@@ -25,100 +28,116 @@ export interface OpenCodeHistorySync {
   upserted: TaskHistory[];
 }
 
+export interface OpenCodeHistorySource {
+  getActiveSessions(): OpenCodeSession[];
+  getSessionMessages(sessionId: string): OpenCodeMessage[];
+  getLiveSessionIds(): Set<string>;
+}
+
 // 返回新增/更新的历史卷宗（供调用方广播，让前端无需手动刷新）
-export function syncOpenCodeHistory(provider: OpenCodeProvider, db: AppDatabase): OpenCodeHistorySync {
+export function syncOpenCodeHistory(source: OpenCodeHistorySource, db: AppDatabase): OpenCodeHistorySync {
   const result: OpenCodeHistorySync = { upserted: [] };
   try {
-    const sessions = provider.getActiveSessions();
+    const sessions = source.getActiveSessions();
     if (!sessions || sessions.length === 0) return result;
 
-    const liveIds = provider.getLiveSessionIds();
+    const liveIds = source.getLiveSessionIds();
     const cutoff = serverConfig.historyDays > 0
       ? Date.now() - serverConfig.historyDays * 24 * 60 * 60 * 1000
       : undefined;
 
     for (const session of sessions) {
-      const isLive = liveIds.has(session.id);
-      // 死会话在更新时间不变时无需重扫；活会话每轮都扫，以捕获新完成的问答回合
-      if (!isLive) {
-        if (syncState.processedSessions.get(session.id) === session.time_updated) {
-          continue;
-        }
-      }
-
-      const messages = provider.getSessionMessages(session.id);
-      if (!isLive) syncState.processedSessions.set(session.id, session.time_updated);
-      if (!messages || messages.length === 0) {
-        continue;
-      }
-
-      const agentId = stableId('opencode', session.id);
-
-      // 升级前旧代码按「整个会话一条」写过汇总卷宗；首个回合复用该行，保留收藏和记录 ID
-      const sessionCreatedIso = new Date(session.time_created).toISOString();
-      let legacyHistory = db.getHistoryByProviderInstance(session.id)
-        .find((row) => row.startedAt === sessionCreatedIso);
-
-      const turns = completedTurns(messages);
-      // 进程已退出的会话：末尾若还有提问但回复未完成（被打断/中途关闭），补记一条以免丢记录
-      if (!isLive) {
-        const trailing = trailingIncompleteTurn(messages, session);
-        if (trailing) turns.push(trailing);
-      }
-
-      for (const turn of turns) {
-        if (cutoff !== undefined && turn.endedAt < cutoff) continue;
-        const startedAt = new Date(turn.startedAt).toISOString();
-        const endedAt = new Date(turn.endedAt).toISOString();
-        const task = cleanTaskText(turn.task);
-        const resultSummary = turn.result.trim() || undefined;
-        if (!task && !resultSummary) {
-          continue;
-        }
-
-        // 同一起点可能被旧逻辑提前记过一条；原地更新以保留收藏和记录 ID
-        const turnHistory = db.findHistoryByTaskStart(agentId, startedAt);
-        const existing = turnHistory ?? legacyHistory;
-        legacyHistory = undefined;
-        if (!existing && db.hasSyncedProviderHistoryTurn('opencode', session.id, startedAt)) {
-          continue;
-        }
-        const historyRow = {
-          agentId,
-          provider: 'opencode' as const,
-          providerInstanceId: session.id,
-          task,
-          startedAt,
-          endedAt,
-          durationMs: completionDurationMs(turn.startedAt, turn.endedAt),
-          finalStatus: 'finished' as const,
-          resultSummary
-        };
-        if (existing) {
-          db.markProviderHistoryTurnSynced('opencode', session.id, startedAt);
-          if (existing.startedAt === startedAt && existing.endedAt === endedAt &&
-              existing.task === task && existing.resultSummary === resultSummary) {
+      try {
+        const isLive = liveIds.has(session.id) || session.activity?.busy === true;
+        // 死会话在更新时间不变时无需重扫；活会话每轮都扫，以捕获新完成的问答回合
+        if (!isLive) {
+          if (syncState.processedSessions.get(session.id) === session.time_updated) {
             continue;
           }
-          if (existing.endedAt) db.deleteCompletionEvents(agentId, session.id, existing.endedAt);
-          const updated = db.updateHistory(existing.id, historyRow);
-          db.insertEventIfMissing(startEvent(agentId, session, task, startedAt));
-          db.insertEventIfMissing(messageEvent(agentId, session, 'user_message', turn.task, startedAt));
-          db.insertEventIfMissing(messageEvent(agentId, session, 'assistant_response', turn.result, endedAt));
-          db.insertEventIfMissing(finishEvent(agentId, session, task, resultSummary, endedAt));
-          result.upserted.push(updated);
+        }
+
+        const messages = source.getSessionMessages(session.id);
+        if (!isLive) syncState.processedSessions.set(session.id, session.time_updated);
+        if (!messages || messages.length === 0) {
           continue;
         }
 
-        if (db.hasHistoryForCompletion(agentId, endedAt)) continue;
-        const inserted = db.insertHistory(historyRow);
-        db.markProviderHistoryTurnSynced('opencode', session.id, startedAt);
+        const agentId = stableId('opencode', session.id);
 
-        db.insertEventIfMissing(startEvent(agentId, session, task, startedAt));
-        db.insertEventIfMissing(messageEvent(agentId, session, 'user_message', turn.task, startedAt));
-        db.insertEventIfMissing(messageEvent(agentId, session, 'assistant_response', turn.result, endedAt));
-        db.insertEventIfMissing(finishEvent(agentId, session, task, resultSummary, endedAt));
-        result.upserted.push(inserted);
+        // 升级前旧代码按「整个会话一条」写过汇总卷宗；首个回合复用该行，保留收藏和记录 ID
+        const sessionCreatedIso = new Date(session.time_created).toISOString();
+        let legacyHistory = db.getHistoryByProviderInstance(session.id)
+          .find((row) => row.startedAt === sessionCreatedIso);
+
+        const turns = completedTurns(messages, session.activity?.busy === true);
+        // 进程已退出的会话：末尾若还有提问但回复未完成（被打断/中途关闭），补记一条以免丢记录
+        if (!isLive) {
+          const trailing = trailingIncompleteTurn(messages, session);
+          if (trailing) turns.push(trailing);
+        }
+
+        for (const turn of turns) {
+          if (cutoff !== undefined && turn.endedAt < cutoff) continue;
+          const startedAt = new Date(turn.startedAt).toISOString();
+          const endedAt = new Date(turn.endedAt).toISOString();
+          const task = cleanTaskText(turn.task);
+          const turnResult = turn.result.trim() || undefined;
+          if (!task && !turnResult) {
+            continue;
+          }
+
+          // 同一起点可能被旧逻辑提前记过一条；原地更新以保留收藏和记录 ID
+          const turnHistory = db.findHistoryByTaskStart(agentId, startedAt);
+          const existing = turnHistory ?? legacyHistory;
+          legacyHistory = undefined;
+          // 重扫时 v2 文本可能缺失：沿用已存的非空结果，避免被空结果覆盖
+          const storedResult = turnResult === undefined && existing?.resultSummary?.trim() ? existing.resultSummary : undefined;
+          // A failed turn with no reply text shows its error text as the result
+        const resultSummary = storedResult ?? turnResult ?? (turn.status === 'error' ? turn.error : undefined);
+          const resultText = storedResult ?? turn.result;
+          if (!existing && db.hasSyncedProviderHistoryTurn('opencode', session.id, startedAt)) {
+            continue;
+          }
+          const historyRow = {
+            agentId,
+            provider: 'opencode' as const,
+            providerInstanceId: session.id,
+            task,
+            startedAt,
+            endedAt,
+            durationMs: completionDurationMs(turn.startedAt, turn.endedAt),
+            finalStatus: turn.status,
+            resultSummary
+          };
+          if (existing) {
+            db.markProviderHistoryTurnSynced('opencode', session.id, startedAt);
+            if (existing.startedAt === startedAt && existing.endedAt === endedAt &&
+                existing.task === task && existing.resultSummary === resultSummary &&
+              existing.finalStatus === turn.status) {
+              continue;
+            }
+            if (existing.endedAt) db.deleteCompletionEvents(agentId, session.id, existing.endedAt);
+            const updated = db.updateHistory(existing.id, historyRow);
+            db.insertEventIfMissing(startEvent(agentId, session, task, startedAt));
+            db.insertEventIfMissing(messageEvent(agentId, session, 'user_message', turn.task, startedAt));
+            db.insertEventIfMissing(messageEvent(agentId, session, 'assistant_response', resultText, endedAt));
+            db.insertEventIfMissing(finishEvent(agentId, session, task, resultSummary, endedAt, turn.status));
+            result.upserted.push(updated);
+            continue;
+          }
+
+          if (db.hasHistoryForCompletion(agentId, endedAt)) continue;
+          const inserted = db.insertHistory(historyRow);
+          db.markProviderHistoryTurnSynced('opencode', session.id, startedAt);
+
+          db.insertEventIfMissing(startEvent(agentId, session, task, startedAt));
+          db.insertEventIfMissing(messageEvent(agentId, session, 'user_message', turn.task, startedAt));
+          db.insertEventIfMissing(messageEvent(agentId, session, 'assistant_response', resultText, endedAt));
+          db.insertEventIfMissing(finishEvent(agentId, session, task, resultSummary, endedAt, turn.status));
+          result.upserted.push(inserted);
+        }
+      } catch (error) {
+        console.error('Failed to sync OpenCode session:', error);
       }
     }
 
@@ -152,16 +171,21 @@ function turnSlices(messages: OpenCodeMessage[]): TurnSlice[] {
 
 // 一轮问答完成 = 该轮最后一条消息是已完成的助手消息（time.completed 存在），
 // 结果为该轮所有助手消息文本的拼接
-function completedTurns(messages: OpenCodeMessage[]): CompletedTurn[] {
+function completedTurns(messages: OpenCodeMessage[], busy: boolean): CompletedTurn[] {
   const turns: CompletedTurn[] = [];
-  for (const slice of turnSlices(messages)) {
+  const slices = turnSlices(messages);
+  // v2 一轮含多条助手消息，中间的 tool-calls 消息已带 time.completed；
+  // 会话仍忙时，最后一轮尚未结束，不能记成已完成
+  if (busy) slices.pop();
+  for (const slice of slices) {
     const last = slice.messages[slice.messages.length - 1];
     if (!last || last.role !== 'assistant' || !last.completed) continue;
     turns.push({
       task: slice.user.content.trim(),
       result: assistantText(slice.messages),
       startedAt: slice.user.timestamp,
-      endedAt: last.completed
+      endedAt: last.completed,
+      ...turnOutcome(last)
     });
   }
   return turns;
@@ -182,8 +206,13 @@ function trailingIncompleteTurn(messages: OpenCodeMessage[], session: { time_upd
     task: lastSlice.user.content.trim(),
     result: assistantText(lastSlice.messages),
     startedAt: lastSlice.user.timestamp,
-    endedAt: Math.max(lastMessageTs, session.time_updated)
+    endedAt: Math.max(lastMessageTs, session.time_updated),
+    ...turnOutcome(last ?? lastSlice.user)
   };
+}
+
+function turnOutcome(last: OpenCodeMessage): { status: 'finished' | 'error'; error?: string } {
+  return last.outcome === 'failed' ? { status: 'error', error: last.error } : { status: 'finished' };
 }
 
 function assistantText(messages: OpenCodeMessage[]): string {
@@ -223,9 +252,9 @@ function messageEvent(agentId: string, session: OpenCodeSessionLike, toolName: s
   };
 }
 
-function finishEvent(agentId: string, session: OpenCodeSessionLike, task: string | undefined, result: string | undefined, ts: string): AgentEvent {
+function finishEvent(agentId: string, session: OpenCodeSessionLike, task: string | undefined, result: string | undefined, ts: string, status: 'finished' | 'error'): AgentEvent {
   return {
-    type: 'finished',
+    type: status === 'error' ? 'error' : 'finished',
     agentId,
     provider: 'opencode',
     providerInstanceId: session.id,
