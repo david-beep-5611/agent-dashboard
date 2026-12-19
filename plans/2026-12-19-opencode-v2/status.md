@@ -4,8 +4,8 @@ Updated: 2026-12-19 by orchestrator
 
 - [x] 0. Host probe (orchestrator, read-only)
 - [x] 1. Command classification
-- [~] 2. Store seam with the legacy adapter (behaviour-preserving)
-- [ ] 3. v2 adapter
+- [x] 2. Store seam with the legacy adapter (behaviour-preserving)
+- [~] 3. v2 adapter
 - [ ] 4. Live-card planner and status policy B
 - [ ] 5. History sync for v2
 - [ ] 6. System test with a seeded v2 database
@@ -30,3 +30,5 @@ Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes
   - P9 (inferred from help, live check deferred to step 7): `opencode run [flags] <message>` uses the background service unless `--standalone` or `--server` is given.
   - Step 1 classification derived from P8: `tui` = no subcommand, positional directory, `mini`, `attach` (older versions); `host` = `serve`, `run`, `acp`, `web` (older versions); `ignore` = every other listed subcommand, `--help/-h/--version/-v/--completions` invocations, `opencode-pty`, and the existing exclusions.
 - 2026-12-19: Step 1 built by agent-dashboard-20261219-01 (25 steps, $0.08); gate and Test-AppliedPatch passed. Host: opencodeProcess.test.ts 6/6, typecheck pass. Deviation kept on purpose: the builder changed `sessionIdFromCommand` from `\b(?:-s|--session)` to `(?:^|\s)(?:-s|--session)`. The old regex never matched (`\b` cannot sit between a space and `-`), so explicit `-s` binding was dead code before; it works now. Note for the orchestrator: `Test-AppliedPatch` counts the `node_modules` symlink as untracked, so remove the link for the check and restore it after.
+- 2026-12-19: Step 2 built by agent-dashboard-20261219-02 (35 steps, $0.15); gate passed. Applied with `--3way` after step 1 (import conflict in OpenCodeProvider.ts, resolved by keeping both imports). Orchestrator fix: one test read a non-existent `m.id` (test files are not typechecked); it now compares `timestamp`. Host: `npm test` 106/106, typecheck and build pass, Test-AppliedPatch passed (remove `packages/shared/dist` and the node_modules link first).
+- 2026-12-19: Step 3 deviation from the plan mapping, based on step 0 data: `synthetic`, `system` and `compaction` messages are dropped (not kept with empty content), because 8 of 116 host turns end with a `system`/`synthetic` message after the last assistant message, and keeping them would hide those turns from history. Unknown types are dropped too. Assistant text is read from inline `data.content[]` text entries first, then `session_part` text parts.

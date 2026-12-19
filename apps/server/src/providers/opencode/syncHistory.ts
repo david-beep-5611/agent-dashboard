@@ -1,6 +1,7 @@
 import type { AgentEvent, TaskHistory } from '@agent-monitor/shared';
 import type { AppDatabase } from '../../db/Database.js';
-import type { OpenCodeMessage, OpenCodeProvider } from './OpenCodeProvider.js';
+import type { OpenCodeMessage } from './opencodeStore.js';
+import type { OpenCodeProvider } from './OpenCodeProvider.js';
 import { stableId } from '../../util/ids.js';
 import { cleanTaskText } from '../../util/taskText.js';
 import { serverConfig } from '../../config.js';

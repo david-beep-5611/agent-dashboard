@@ -7,26 +7,8 @@ import type { AgentProvider } from '../AgentProvider.js';
 import { listProcesses, type ProcessRow } from '../../util/ps.js';
 import { stableId } from '../../util/ids.js';
 import { classifyOpencodeCommand, sessionIdFromCommand } from './opencodeProcess.js';
-
-interface OpenCodeSession {
-  id: string;
-  title: string;
-  directory: string;
-  time_created: number;
-  time_updated: number;
-  time_archived: number | null;
-  tokens_input: number;
-  tokens_output: number;
-  model: string;
-}
-
-export interface OpenCodeMessage {
-  role: string;
-  content: string;
-  timestamp: number;
-  // 助手消息的 time.completed；未完成（仍在生成或被打断）时为空
-  completed?: number;
-}
+import { openCodeStore, parseJson } from './opencodeStore.js';
+import type { OpenCodeMessage, OpenCodeSession, OpenCodeStore } from './opencodeStore.js';
 
 // 进程启动后与当前进程匹配的会话，其最后活动时间允许的容差。
 // 新开 opencode 时会话行要等第一条消息才写入，过早启动的进程按目录取最近会话会错配到上次的任务。
@@ -36,6 +18,7 @@ export class OpenCodeProvider implements AgentProvider {
   readonly type = 'opencode' as const;
   private dbPath: string;
   private db?: DatabaseSync;
+  private store?: OpenCodeStore;
   private cache = new Map<string, AgentStatus>();
   private taskCache = new Map<string, { task: string | undefined; timeUpdated: number }>();
 
@@ -49,13 +32,16 @@ export class OpenCodeProvider implements AgentProvider {
       return undefined;
     }
     if (!this.db) {
+      let db: DatabaseSync;
       try {
-        this.db = new DatabaseSync(this.dbPath, { readOnly: true });
-        this.db.exec('PRAGMA busy_timeout = 5000');
+        db = new DatabaseSync(this.dbPath, { readOnly: true });
+        db.exec('PRAGMA busy_timeout = 5000');
       } catch (error) {
         console.error('Failed to open OpenCode database:', error);
         return undefined;
       }
+      this.db = db;
+      this.store = openCodeStore(db);
     }
     return this.db;
   }
@@ -65,7 +51,7 @@ export class OpenCodeProvider implements AgentProvider {
     const processRows = await listProcesses();
     const opencodeRows = processRows.filter((row) => classifyOpencodeCommand(row.command) === 'tui' && !isStoppedProcess(row));
     const db = this.getDatabase();
-    const sessions = db ? this.loadSessions(db, 100, false) : [];
+    const sessions = db ? this.store!.sessions({ limit: 100, includeArchived: false }) : [];
     const seen = new Set<string>();
     const assignedSessions = new Set<string>();
     const explicitlyAssignedPids = new Set<number>();
@@ -195,57 +181,14 @@ export class OpenCodeProvider implements AgentProvider {
   getActiveSessions(): OpenCodeSession[] {
     const db = this.getDatabase();
     if (!db) return [];
-    return this.loadSessions(db, undefined, true);
+    return this.store!.sessions({ includeArchived: true });
   }
 
   // 获取会话的所有消息（含正文；content 为空表示该消息没有文本部件）
   getSessionMessages(sessionId: string): OpenCodeMessage[] {
     const db = this.getDatabase();
     if (!db) return [];
-
-    try {
-      const messages = db.prepare(`
-        SELECT id, data, time_created
-        FROM message
-        WHERE session_id = ?
-        ORDER BY time_created ASC
-      `).all(sessionId) as Array<{ id: string; data: string; time_created: number }>;
-
-      return messages.map((msg) => {
-        const data = parseJson(msg.data);
-        const role = String(data.role ?? '').trim();
-        const time = data.time && typeof data.time === 'object'
-          ? data.time as { completed?: unknown }
-          : undefined;
-        const completed = Number(time?.completed ?? NaN);
-        return {
-          role: role || 'unknown',
-          content: role === 'user' || role === 'assistant' ? this.extractMessageText(db, msg.id) : '',
-          timestamp: Number(msg.time_created),
-          completed: role === 'assistant' && Number.isFinite(completed) && completed > 0 ? completed : undefined
-        };
-      });
-    } catch (error) {
-      console.error('Failed to get OpenCode session messages:', error);
-      return [];
-    }
-  }
-
-  private loadSessions(db: DatabaseSync, limit?: number, includeArchived = false): OpenCodeSession[] {
-    try {
-      const sql = `
-        SELECT id, title, directory, time_created, time_updated, time_archived,
-               tokens_input, tokens_output, model
-        FROM session
-        ${includeArchived ? '' : 'WHERE time_archived IS NULL'}
-        ORDER BY time_updated DESC
-        ${limit === undefined ? '' : 'LIMIT ?'}
-      `;
-      return (limit === undefined ? db.prepare(sql).all() : db.prepare(sql).all(limit)) as unknown as OpenCodeSession[];
-    } catch (error) {
-      console.error('Failed to get OpenCode sessions:', error);
-      return [];
-    }
+    return this.store!.messages(sessionId);
   }
 
   // 会话当前事务 = 最近一条用户消息的正文（随会话更新刷新，避免继续提问后仍显示旧问题）
@@ -255,36 +198,6 @@ export class OpenCodeProvider implements AgentProvider {
     const task = latestUserMessageText(this.getSessionMessages(session.id));
     this.taskCache.set(session.id, { task, timeUpdated: session.time_updated });
     return task;
-  }
-
-  private extractMessageText(db: DatabaseSync, messageId: string): string {
-    try {
-      const parts = db.prepare(`
-        SELECT data
-        FROM part
-        WHERE message_id = ?
-        ORDER BY time_created ASC
-      `).all(messageId) as Array<{ data: string }>;
-
-      const textParts = parts
-        .map((part) => parseJson(part.data))
-        .filter((part) => part.type === 'text' && typeof part.text === 'string')
-        .map((part) => String(part.text).trim())
-        .filter(Boolean);
-
-      return textParts.join('\n');
-    } catch (error) {
-      return '';
-    }
-  }
-}
-
-function parseJson(value: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
-  } catch {
-    return {};
   }
 }
 
