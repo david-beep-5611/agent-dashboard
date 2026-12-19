@@ -6,9 +6,9 @@ Updated: 2026-12-19 by orchestrator
 - [x] 1. Command classification
 - [x] 2. Store seam with the legacy adapter (behaviour-preserving)
 - [x] 3. v2 adapter
-- [~] 4. Live-card planner and status policy B
+- [x] 4. Live-card planner and status policy B
 - [~] 5. History sync for v2
-- [~] 6. System test with a seeded v2 database
+- [x] 6. System test with a seeded v2 database
 - [ ] 7. Host acceptance (orchestrator)
 
 Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes)
@@ -34,3 +34,5 @@ Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes
 - 2026-12-19: Step 3 deviation from the plan mapping, based on step 0 data: `synthetic`, `system` and `compaction` messages are dropped (not kept with empty content), because 8 of 116 host turns end with a `system`/`synthetic` message after the last assistant message, and keeping them would hide those turns from history. Unknown types are dropped too. Assistant text is read from inline `data.content[]` text entries first, then `session_part` text parts.
 - 2026-12-19: User switched the workflow for this plan: local Sonnet `builder` subagents in worktrees, orchestrator reviews (no msb-wiz). Step 3 is built in `worktrees/opencode-v2`. Steps 4, 5 and 6 run in parallel on branches `ocv2-s4`, `ocv2-s5`, `ocv2-s6` (worktrees `worktrees/ocv2-s*`, from cd9a427) before step 3 lands. Steps 4 and 5 add the same one-line `activity?` field to `OpenCodeSession` (trivial merge conflict). Step 5's test uses a fake source shaped like the v2 adapter output; step 6's system test is expected to fail until step 3 is merged. Task 5 adds a guard the plan lacked: a busy session's open turn is not recorded, because intermediate v2 assistant messages (`finish: tool-calls`) already carry `time.completed`.
 - 2026-12-19: Step 3 built by a Sonnet builder; orchestrator review found no issues. Host: opencodeStore.test.ts 27/27, `npm test` 125/125, typecheck pass. Read-only run of the adapter on the real host DB (counts only): 12 sessions (all with `activity`, 0 busy), 116 user and 809 assistant messages, 389 assistant messages with text, 809 with `completed`, and all 12 sessions end with a completed assistant message.
+- 2026-12-19: Builder runs were stopped repeatedly mid-task. Suspected cause: the locally running dashboard (`node apps/server/dist/index.js` on :8787). Every Claude Code tool call, subagents included, goes through its hook forwarder, and a deny answer carries `interrupt: true`. Not proven: its approvals table showed only approved and pending rows. The user asked to stop it, and it was stopped (SIGTERM). Restart it after this plan if wanted.
+- 2026-12-19: Step 6 built by a Sonnet builder. The new test failed before step 3 as expected (timeout) and passes with it. Step 4 built by a Sonnet builder. Deviation kept: `buildPlaceholderCard` also takes the TUI's `startedAt`, so the placeholder keeps the process start time as before. Also kept: a second TUI with the same `-s` id falls back to cwd matching instead of overwriting the same card. Merged 4 and 6 into `opencode-v2` (the `activity` line conflict was resolved with step 3's version). Host: `npm test` 140/140, `npm run test:system` 11/11, typecheck pass.
