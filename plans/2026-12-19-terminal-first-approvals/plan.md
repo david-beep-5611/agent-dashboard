@@ -436,7 +436,7 @@ After step 6, run Workflow C (adversary). The PR body should:
 
 ## Open questions
 1. **A terminal answer after the hold ended.** Resolved 2026-12-19: "the terminal is master". A transcript rejection or a matching PostToolUse upgrades an expired row to the terminal outcome, and a terminal outcome is never overwritten. The bound is set by 1b.
-   - **1b (open). Bound late upgrades to the current turn?** Recommended: yes. Only expired rows created after the session's last `UserPromptSubmit` can be upgraded, and pending rows are matched before expired ones. Without a tool-call id, a later identical call (for example `npm test` run again) would otherwise relabel an old expired row.
+   - **1b (resolved 2026-12-19: yes). Bound late upgrades to the current turn?** Recommended: yes. Only expired rows created after the session's last `UserPromptSubmit` can be upgraded, and pending rows are matched before expired ones. Without a tool-call id, a later identical call (for example `npm test` run again) would otherwise relabel an old expired row.
      - Step 3c is planned with this answer: `sinceIso` from `findLatestTaskStart`, plus one E1 case and a StateStore test.
      - If the user declines, drop `sinceIso`. The bound is then the retention plus the 50 newest per card, and that E1 case is removed.
 2. **SessionEnd.** Resolved 2026-12-19: on `SessionEnd`, close every open row of that session as `answered_in_terminal` (`resolvedBy: terminal`). Removing cards of ended sessions is #2.

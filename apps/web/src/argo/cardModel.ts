@@ -20,7 +20,7 @@ import {
 export type CardTone = 'attention' | 'error' | 'running' | 'idle';
 
 export type CardQuestion =
-  | { kind: 'approval'; approval: ApprovalRequest; actionable: boolean }
+  | { kind: 'approval'; approval: ApprovalRequest; actionable: boolean; label?: string }
   | { kind: 'input'; text: string };
 
 export interface SessionCard {
@@ -85,8 +85,25 @@ function cardLocation(agent: AgentStatus): string {
   return agent.providerInstanceId;
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value !== '';
+}
+
+// The chip text of a subagent row: its type, else `subagent`. The main session has none.
+export function approvalRowLabel(approval: ApprovalRequest): string | undefined {
+  if (isNonEmptyString(approval.subagentType)) return approval.subagentType;
+  if (isNonEmptyString(approval.subagentId)) return 'subagent';
+  return undefined;
+}
+
 function approvalQuestion(approval: ApprovalRequest): CardQuestion {
-  return { kind: 'approval', approval, actionable: isActionableApproval(approval) };
+  const label = approvalRowLabel(approval);
+  return {
+    kind: 'approval',
+    approval,
+    actionable: isActionableApproval(approval),
+    ...(label === undefined ? {} : { label })
+  };
 }
 
 // A plain code-unit (UTF-16) comparison. `String.prototype.localeCompare` collapses
@@ -319,6 +336,12 @@ export function applyResolvedApproval(snapshot: DashboardSnapshot, resolved: App
       }
       : agent)
   };
+}
+
+// Drops a row that was answered elsewhere. The server's next `agent` frame corrects the status.
+export function removeApproval(snapshot: DashboardSnapshot, id: string): DashboardSnapshot {
+  if (!snapshot.approvals.some((item) => item.id === id)) return snapshot;
+  return { ...snapshot, approvals: snapshot.approvals.filter((item) => item.id !== id) };
 }
 
 export function formatElapsed(from: string | undefined, nowMs: number): string {
