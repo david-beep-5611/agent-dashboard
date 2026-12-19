@@ -7,9 +7,9 @@ Updated: 2026-12-19 by orchestrator
 - [x] 2. Store seam with the legacy adapter (behaviour-preserving)
 - [x] 3. v2 adapter
 - [x] 4. Live-card planner and status policy B
-- [~] 5. History sync for v2
+- [x] 5. History sync for v2
 - [x] 6. System test with a seeded v2 database
-- [ ] 7. Host acceptance (orchestrator)
+- [~] 7. Host acceptance (orchestrator)
 
 Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes)
 
@@ -36,3 +36,10 @@ Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes
 - 2026-12-19: Step 3 built by a Sonnet builder; orchestrator review found no issues. Host: opencodeStore.test.ts 27/27, `npm test` 125/125, typecheck pass. Read-only run of the adapter on the real host DB (counts only): 12 sessions (all with `activity`, 0 busy), 116 user and 809 assistant messages, 389 assistant messages with text, 809 with `completed`, and all 12 sessions end with a completed assistant message.
 - 2026-12-19: Builder runs were stopped repeatedly mid-task. Suspected cause: the locally running dashboard (`node apps/server/dist/index.js` on :8787). Every Claude Code tool call, subagents included, goes through its hook forwarder, and a deny answer carries `interrupt: true`. Not proven: its approvals table showed only approved and pending rows. The user asked to stop it, and it was stopped (SIGTERM). Restart it after this plan if wanted.
 - 2026-12-19: Step 6 built by a Sonnet builder. The new test failed before step 3 as expected (timeout) and passes with it. Step 4 built by a Sonnet builder. Deviation kept: `buildPlaceholderCard` also takes the TUI's `startedAt`, so the placeholder keeps the process start time as before. Also kept: a second TUI with the same `-s` id falls back to cwd matching instead of overwriting the same card. Merged 4 and 6 into `opencode-v2` (the `activity` line conflict was resolved with step 3's version). Host: `npm test` 140/140, `npm run test:system` 11/11, typecheck pass.
+- 2026-12-19: Step 5 built by a Sonnet builder over the real v2 adapter (no deviations), merged. Host on the merged `opencode-v2`: `npm test` 151/151, `npm run test:system` 11/11, `npm run test:e2e` 8/8, typecheck and build pass.
+- 2026-12-19: Step 7 live checks (real processes and the real OpenCode DB, a scratch dir `/tmp/ocv2-scratch`, the history sync into a temp AppDatabase):
+  - `opencode serve --service` alone gives 0 cards and no placeholder at `$HOME` (the original bug).
+  - A fresh TUI in a pty with nothing typed gives the 「待命题」 placeholder as `waiting_input`. Closing the TUI removes the card within one poll.
+  - `opencode run` (no TUI, service alive) shows a `running` host card (no pid) while busy. When it ends, the card goes away and the turn lands in history as `finished`. The result is empty because the model call failed (Z.AI quota exhausted).
+  - Not checked live: a TUI bound to a real session going `running` → `waiting_input` after a typed prompt. It needs typing into the TUI and a working model; it is covered by the opencodeLive tests. The `opencode run` check added one session (`/tmp/ocv2-scratch`) to the real OpenCode DB.
+  - The GLM-5.4 adversary is unavailable: the Z.AI quota is exhausted until 2026-12-25 01:09. The adversarial pass runs on a Sonnet subagent in `worktrees/ocv2-adv` instead; rerun with GLM after the reset if wanted.
