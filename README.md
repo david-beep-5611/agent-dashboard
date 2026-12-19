@@ -137,7 +137,9 @@ Environment variables:
 | `AGENT_MONITOR_DATA_DIR` | `.agent-monitor` | SQLite and PID data directory |
 | `AGENT_MONITOR_POLL_MS` | `2500` | Discovery polling interval |
 | `AGENT_MONITOR_HISTORY_DAYS` | `14` | Retention in days for history/events/resolved approvals; older rows are **deleted permanently**, `<= 0` keeps everything |
-| `AGENT_MONITOR_APPROVAL_TIMEOUT_MS` | `570000` | Claude permission request timeout |
+| `AGENT_MONITOR_CLAUDE_APPROVAL_TIMEOUT_MS` | `0` | Claude permission request timeout before it is denied; `<= 0` waits until you answer (Claude's own 600 s hook timeout then hands it back to the terminal prompt) |
+| `AGENT_MONITOR_OPENCODE_APPROVAL_TIMEOUT_MS` | `0` | Reserved: OpenCode has no approval flow yet; `<= 0` means no timeout |
+| `AGENT_MONITOR_APPROVAL_TIMEOUT_MS` | `570000` | Grok PreToolUse approval timeout |
 | `AGENT_MONITOR_CODEX_APPROVAL_TTL_MS` | `120000` | Codex/Grok pending approval display TTL |
 | `AGENT_MONITOR_GROK_APPROVAL_TOOLS` | `^(run_terminal_cmd\|run_terminal_command\|search_replace\|apply_patch\|write_file)$` | Regex of grok tool names gated as approvals via PreToolUse; empty disables grok approvals (monitor-only) |
 | `AGENT_MONITOR_WINDOWS_PS` | `1` | Enable Windows process discovery from WSL2 |

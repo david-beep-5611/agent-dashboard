@@ -1,5 +1,6 @@
 import type { AgentEvent, AgentStatus, ApprovalRequest, DashboardSnapshot, HistoryDetail, HistoryProviderFilter, TaskHistory } from '@agent-monitor/shared';
 import { AppDatabase } from '../db/Database.js';
+import { MAX_TIMER_MS } from '../util/approvalTimeout.js';
 import { newId, stableId } from '../util/ids.js';
 import { taskStartFromTranscriptFile } from '../util/claudeTranscript.js';
 import { cleanTaskText } from '../util/taskText.js';
@@ -9,8 +10,9 @@ export class StateStore {
   private agents = new Map<string, AgentStatus>();
   private activeTasks = new Map<string, { startedAt: string; task?: string }>();
   private approvalWaiters = new Map<string, {
+    agentId: string;
     resolve: (approval: ApprovalRequest | undefined) => void;
-    timer: NodeJS.Timeout;
+    timer: NodeJS.Timeout | undefined;
   }>();
 
   constructor(private db: AppDatabase) {
@@ -210,6 +212,10 @@ export class StateStore {
         agent.provider !== provider ||
         seenIds.has(agent.id) ||
         ['finished', 'idle'].includes(agent.status) ||
+        // A hook still held open on an approval proves the session is alive even when
+        // discovery cannot see it (claude CLI not on PATH, CLI failure, unlisted
+        // session). Its own timeout and the connection-close handler expire it.
+        this.hasHeldApproval(agent.id) ||
         (agent.status === 'waiting_approval' && shouldKeepMissingApproval(agent, this.agents, seenIds))
       ) {
         continue;
@@ -234,14 +240,18 @@ export class StateStore {
 
   waitForApproval(id: string, timeoutMs: number): Promise<ApprovalRequest | undefined> {
     return new Promise((resolve) => {
-      if (!this.db.listApprovals().some((item) => item.id === id)) {
+      const approval = this.db.listApprovals().find((item) => item.id === id);
+      if (!approval) {
         resolve(undefined);
         return;
       }
-      const timer = setTimeout(() => {
-        resolve(this.resolveApproval(id, 'expired'));
-      }, timeoutMs);
-      this.approvalWaiters.set(id, { resolve, timer });
+      // 0 (or negative) means no timeout: only a decision or a closed hook ends the wait.
+      const timer = Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? setTimeout(() => {
+          resolve(this.resolveApproval(id, 'expired'));
+        }, Math.min(timeoutMs, MAX_TIMER_MS))
+        : undefined;
+      this.approvalWaiters.set(id, { agentId: approval.agentId, resolve, timer });
     });
   }
 
@@ -326,6 +336,13 @@ export class StateStore {
       this.agents.set(updated.id, updated);
       this.db.upsertAgent(updated);
     }
+  }
+
+  private hasHeldApproval(agentId: string): boolean {
+    for (const waiter of this.approvalWaiters.values()) {
+      if (waiter.agentId === agentId) return true;
+    }
+    return false;
   }
 
   private expirePendingApprovalsForAgent(agentId: string): void {

@@ -184,7 +184,7 @@ export function createRouter(store: StateStore, ws: WebSocketHub) {
           (provider === 'grok' && isGrokPreToolUse(body))
         );
         const approvalPromise = isBlockingApproval && result.approval
-          ? store.waitForApproval(result.approval.id, approvalTimeoutMs())
+          ? store.waitForApproval(result.approval.id, serverConfig.approvalTimeoutMs[provider === 'grok' ? 'grok' : 'claude'])
           : undefined;
         // Tool events arrive many times per second and the incremental agent/approval/
         // history messages below already carry the change. A full snapshot runs several
@@ -318,10 +318,6 @@ function isPermissionRequest(body: Record<string, unknown>): boolean {
 
 function isGrokPreToolUse(body: Record<string, unknown>): boolean {
   return String(body.hook_event_name ?? body.hookEventName ?? body.type ?? '') === 'pre_tool_use';
-}
-
-function approvalTimeoutMs(): number {
-  return Number(process.env.AGENT_MONITOR_APPROVAL_TIMEOUT_MS ?? 570_000);
 }
 
 function claudePermissionDecision(status: ApprovalStatus): Record<string, unknown> {
