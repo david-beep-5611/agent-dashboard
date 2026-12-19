@@ -58,7 +58,7 @@ const req = request({
   const responseChunks = [];
   res.on('data', (chunk) => responseChunks.push(Buffer.from(chunk)));
   res.on('end', () => {
-    if (res.statusCode && res.statusCode >= 500) process.exit(1);
+    if (res.statusCode && res.statusCode >= 500) process.exit(provider === 'claude' ? 0 : 1);
 
     const rawResponse = Buffer.concat(responseChunks).toString('utf8');
     if (rawResponse) {
