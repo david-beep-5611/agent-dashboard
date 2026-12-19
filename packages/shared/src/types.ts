@@ -41,6 +41,8 @@ export interface ApprovalRequest {
   payload: unknown;
   createdAt: string;
   resolvedAt?: string;
+  subagentId?: string;
+  subagentType?: string;
 }
 
 export interface AgentStatus extends AgentInstance {
