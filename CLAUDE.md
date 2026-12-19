@@ -4,6 +4,7 @@
 
 - Subagents are in `.claude/agents/`. Skills are links in `.claude/skills/`, installed from ai-library and gitignored.
 - Only the orchestrator edits `status.md` and `plans/`.
+- UI work goes only into the card UI (`apps/web/src/argo/`). The classic UI is frozen (see Conventions in `AGENTS.md`). Tell `planner` so in every planning prompt. Reject a task file or diff that changes `App.tsx` or `styles.css`, unless its Rules name a compile-only edit.
 - Code is built by local Sonnet `builder` subagents in worktrees, not by msb-wiz sandboxes. The msb-wiz rules in `.claude/settings.json` stay for later use.
 
 ## Roles
