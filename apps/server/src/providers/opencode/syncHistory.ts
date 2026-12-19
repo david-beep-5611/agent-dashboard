@@ -44,91 +44,95 @@ export function syncOpenCodeHistory(source: OpenCodeHistorySource, db: AppDataba
       : undefined;
 
     for (const session of sessions) {
-      const isLive = liveIds.has(session.id) || session.activity?.busy === true;
-      // 死会话在更新时间不变时无需重扫；活会话每轮都扫，以捕获新完成的问答回合
-      if (!isLive) {
-        if (syncState.processedSessions.get(session.id) === session.time_updated) {
-          continue;
-        }
-      }
-
-      const messages = source.getSessionMessages(session.id);
-      if (!isLive) syncState.processedSessions.set(session.id, session.time_updated);
-      if (!messages || messages.length === 0) {
-        continue;
-      }
-
-      const agentId = stableId('opencode', session.id);
-
-      // 升级前旧代码按「整个会话一条」写过汇总卷宗；首个回合复用该行，保留收藏和记录 ID
-      const sessionCreatedIso = new Date(session.time_created).toISOString();
-      let legacyHistory = db.getHistoryByProviderInstance(session.id)
-        .find((row) => row.startedAt === sessionCreatedIso);
-
-      const turns = completedTurns(messages, session.activity?.busy === true);
-      // 进程已退出的会话：末尾若还有提问但回复未完成（被打断/中途关闭），补记一条以免丢记录
-      if (!isLive) {
-        const trailing = trailingIncompleteTurn(messages, session);
-        if (trailing) turns.push(trailing);
-      }
-
-      for (const turn of turns) {
-        if (cutoff !== undefined && turn.endedAt < cutoff) continue;
-        const startedAt = new Date(turn.startedAt).toISOString();
-        const endedAt = new Date(turn.endedAt).toISOString();
-        const task = cleanTaskText(turn.task);
-        const turnResult = turn.result.trim() || undefined;
-        if (!task && !turnResult) {
-          continue;
-        }
-
-        // 同一起点可能被旧逻辑提前记过一条；原地更新以保留收藏和记录 ID
-        const turnHistory = db.findHistoryByTaskStart(agentId, startedAt);
-        const existing = turnHistory ?? legacyHistory;
-        legacyHistory = undefined;
-        // 重扫时 v2 文本可能缺失：沿用已存的非空结果，避免被空结果覆盖
-        const storedResult = turnResult === undefined && existing?.resultSummary?.trim() ? existing.resultSummary : undefined;
-        const resultSummary = storedResult ?? turnResult;
-        const resultText = storedResult ?? turn.result;
-        if (!existing && db.hasSyncedProviderHistoryTurn('opencode', session.id, startedAt)) {
-          continue;
-        }
-        const historyRow = {
-          agentId,
-          provider: 'opencode' as const,
-          providerInstanceId: session.id,
-          task,
-          startedAt,
-          endedAt,
-          durationMs: completionDurationMs(turn.startedAt, turn.endedAt),
-          finalStatus: 'finished' as const,
-          resultSummary
-        };
-        if (existing) {
-          db.markProviderHistoryTurnSynced('opencode', session.id, startedAt);
-          if (existing.startedAt === startedAt && existing.endedAt === endedAt &&
-              existing.task === task && existing.resultSummary === resultSummary) {
+      try {
+        const isLive = liveIds.has(session.id) || session.activity?.busy === true;
+        // 死会话在更新时间不变时无需重扫；活会话每轮都扫，以捕获新完成的问答回合
+        if (!isLive) {
+          if (syncState.processedSessions.get(session.id) === session.time_updated) {
             continue;
           }
-          if (existing.endedAt) db.deleteCompletionEvents(agentId, session.id, existing.endedAt);
-          const updated = db.updateHistory(existing.id, historyRow);
+        }
+
+        const messages = source.getSessionMessages(session.id);
+        if (!isLive) syncState.processedSessions.set(session.id, session.time_updated);
+        if (!messages || messages.length === 0) {
+          continue;
+        }
+
+        const agentId = stableId('opencode', session.id);
+
+        // 升级前旧代码按「整个会话一条」写过汇总卷宗；首个回合复用该行，保留收藏和记录 ID
+        const sessionCreatedIso = new Date(session.time_created).toISOString();
+        let legacyHistory = db.getHistoryByProviderInstance(session.id)
+          .find((row) => row.startedAt === sessionCreatedIso);
+
+        const turns = completedTurns(messages, session.activity?.busy === true);
+        // 进程已退出的会话：末尾若还有提问但回复未完成（被打断/中途关闭），补记一条以免丢记录
+        if (!isLive) {
+          const trailing = trailingIncompleteTurn(messages, session);
+          if (trailing) turns.push(trailing);
+        }
+
+        for (const turn of turns) {
+          if (cutoff !== undefined && turn.endedAt < cutoff) continue;
+          const startedAt = new Date(turn.startedAt).toISOString();
+          const endedAt = new Date(turn.endedAt).toISOString();
+          const task = cleanTaskText(turn.task);
+          const turnResult = turn.result.trim() || undefined;
+          if (!task && !turnResult) {
+            continue;
+          }
+
+          // 同一起点可能被旧逻辑提前记过一条；原地更新以保留收藏和记录 ID
+          const turnHistory = db.findHistoryByTaskStart(agentId, startedAt);
+          const existing = turnHistory ?? legacyHistory;
+          legacyHistory = undefined;
+          // 重扫时 v2 文本可能缺失：沿用已存的非空结果，避免被空结果覆盖
+          const storedResult = turnResult === undefined && existing?.resultSummary?.trim() ? existing.resultSummary : undefined;
+          const resultSummary = storedResult ?? turnResult;
+          const resultText = storedResult ?? turn.result;
+          if (!existing && db.hasSyncedProviderHistoryTurn('opencode', session.id, startedAt)) {
+            continue;
+          }
+          const historyRow = {
+            agentId,
+            provider: 'opencode' as const,
+            providerInstanceId: session.id,
+            task,
+            startedAt,
+            endedAt,
+            durationMs: completionDurationMs(turn.startedAt, turn.endedAt),
+            finalStatus: 'finished' as const,
+            resultSummary
+          };
+          if (existing) {
+            db.markProviderHistoryTurnSynced('opencode', session.id, startedAt);
+            if (existing.startedAt === startedAt && existing.endedAt === endedAt &&
+                existing.task === task && existing.resultSummary === resultSummary) {
+              continue;
+            }
+            if (existing.endedAt) db.deleteCompletionEvents(agentId, session.id, existing.endedAt);
+            const updated = db.updateHistory(existing.id, historyRow);
+            db.insertEventIfMissing(startEvent(agentId, session, task, startedAt));
+            db.insertEventIfMissing(messageEvent(agentId, session, 'user_message', turn.task, startedAt));
+            db.insertEventIfMissing(messageEvent(agentId, session, 'assistant_response', resultText, endedAt));
+            db.insertEventIfMissing(finishEvent(agentId, session, task, resultSummary, endedAt));
+            result.upserted.push(updated);
+            continue;
+          }
+
+          if (db.hasHistoryForCompletion(agentId, endedAt)) continue;
+          const inserted = db.insertHistory(historyRow);
+          db.markProviderHistoryTurnSynced('opencode', session.id, startedAt);
+
           db.insertEventIfMissing(startEvent(agentId, session, task, startedAt));
           db.insertEventIfMissing(messageEvent(agentId, session, 'user_message', turn.task, startedAt));
           db.insertEventIfMissing(messageEvent(agentId, session, 'assistant_response', resultText, endedAt));
           db.insertEventIfMissing(finishEvent(agentId, session, task, resultSummary, endedAt));
-          result.upserted.push(updated);
-          continue;
+          result.upserted.push(inserted);
         }
-
-        if (db.hasHistoryForCompletion(agentId, endedAt)) continue;
-        const inserted = db.insertHistory(historyRow);
-        db.markProviderHistoryTurnSynced('opencode', session.id, startedAt);
-
-        db.insertEventIfMissing(startEvent(agentId, session, task, startedAt));
-        db.insertEventIfMissing(messageEvent(agentId, session, 'user_message', turn.task, startedAt));
-        db.insertEventIfMissing(messageEvent(agentId, session, 'assistant_response', resultText, endedAt));
-        db.insertEventIfMissing(finishEvent(agentId, session, task, resultSummary, endedAt));
-        result.upserted.push(inserted);
+      } catch (error) {
+        console.error('Failed to sync OpenCode session:', error);
       }
     }
 

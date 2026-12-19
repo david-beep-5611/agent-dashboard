@@ -25,15 +25,10 @@ export const OPENCODE_SUBCOMMANDS: Readonly<Record<string, OpencodeCommandKind>>
   pair: 'ignore'
 };
 
-// Processes that merely mention "opencode" without being an opencode command.
-const EXCLUSION_RE = /agent-monitor|agent-hook-forwarder|rg\s+.*opencode|ps\s+-eo|which\s+opencode/i;
-
 // Flags that consume the next token as their value.
-const VALUE_FLAGS = new Set(['-s', '--session', '-p', '--prompt', '--server', '--log-level']);
+const VALUE_FLAGS = new Set(['-s', '--session', '--server', '--log-level']);
 
 export function classifyOpencodeCommand(command: string): OpencodeCommandKind {
-  if (EXCLUSION_RE.test(command)) return 'ignore';
-
   const tokens = command.trim().split(/\s+/);
   const executable = tokens[0] ?? '';
   if (executable !== 'opencode' && !executable.endsWith('/bin/opencode')) return 'ignore';
@@ -52,6 +47,9 @@ export function classifyOpencodeCommand(command: string): OpencodeCommandKind {
       return 'ignore';
     }
 
+    // `ps` drops the quoting, so the words after a root prompt cannot be parsed. Only the TUI has --prompt.
+    if (token === '-p' || token === '--prompt' || token.startsWith('--prompt=')) return 'tui';
+
     if (VALUE_FLAGS.has(token)) {
       i++; // separate value token: skip it too
       continue;
@@ -59,7 +57,6 @@ export function classifyOpencodeCommand(command: string): OpencodeCommandKind {
 
     if (
       token.startsWith('--session=') ||
-      token.startsWith('--prompt=') ||
       token.startsWith('--server=') ||
       token.startsWith('--log-level=')
     ) {
@@ -68,13 +65,13 @@ export function classifyOpencodeCommand(command: string): OpencodeCommandKind {
 
     if (token.startsWith('-')) continue; // other flag
 
-    return OPENCODE_SUBCOMMANDS[token] ?? 'tui';
+    return Object.hasOwn(OPENCODE_SUBCOMMANDS, token) ? OPENCODE_SUBCOMMANDS[token] : 'tui';
   }
 
   return 'tui';
 }
 
 export function sessionIdFromCommand(command: string): string | undefined {
-  const match = command.match(/(?:^|\s)(?:-s|--session)\s+(ses_[A-Za-z0-9]+)\b/i);
+  const match = command.match(/(?:^|\s)(?:-s|--session)(?:\s+|=)(ses_[A-Za-z0-9]+)\b/i);
   return match ? match[1] : undefined;
 }
