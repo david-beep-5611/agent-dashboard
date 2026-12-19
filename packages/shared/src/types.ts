@@ -37,10 +37,11 @@ export interface ApprovalRequest {
   provider: AgentProviderType;
   toolName: string;
   summary: string;
-  status: 'pending' | 'approved' | 'rejected' | 'expired';
+  status: 'pending' | 'approved' | 'rejected' | 'expired' | 'answered_in_terminal';
   payload: unknown;
   createdAt: string;
   resolvedAt?: string;
+  resolvedBy?: 'dashboard' | 'terminal' | 'auto-approve';
   subagentId?: string;
   subagentType?: string;
 }

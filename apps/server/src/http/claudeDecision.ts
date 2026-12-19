@@ -1,10 +1,11 @@
 import type { ApprovalRequest } from '@agent-monitor/shared';
 
 export function claudeHookResponse(approval: ApprovalRequest | undefined): Record<string, unknown> {
-  if (approval?.status === 'approved') {
+  const by = approval?.resolvedBy;
+  if (approval?.status === 'approved' && (by === 'dashboard' || by === 'auto-approve')) {
     return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } };
   }
-  if (approval?.status === 'rejected') {
+  if (approval?.status === 'rejected' && by === 'dashboard') {
     return {
       hookSpecificOutput: {
         hookEventName: 'PermissionRequest',

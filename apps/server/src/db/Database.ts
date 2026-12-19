@@ -78,6 +78,7 @@ export class AppDatabase {
     this.addColumnIfMissing('task_history', 'provider_instance_id', 'TEXT');
     this.addColumnIfMissing('task_history', 'favorited', 'INTEGER NOT NULL DEFAULT 0');
     this.addColumnIfMissing('task_history', 'favorited_at', 'TEXT');
+    this.addColumnIfMissing('approval_requests', 'resolved_by', 'TEXT');
     this.dedupeCompletionHistory();
     this.db.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_task_history_agent_ended
@@ -157,11 +158,12 @@ export class AppDatabase {
   upsertApproval(approval: ApprovalRequest): void {
     this.db.prepare(`
       INSERT INTO approval_requests (
-        id, agent_id, provider, tool_name, summary, payload_json, status, created_at, resolved_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        id, agent_id, provider, tool_name, summary, payload_json, status, created_at, resolved_at, resolved_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         status = excluded.status,
         resolved_at = excluded.resolved_at,
+        resolved_by = excluded.resolved_by,
         payload_json = excluded.payload_json
     `).run(
       approval.id,
@@ -172,8 +174,14 @@ export class AppDatabase {
       JSON.stringify(approval.payload),
       approval.status,
       approval.createdAt,
-      approval.resolvedAt ?? null
+      approval.resolvedAt ?? null,
+      approval.resolvedBy ?? null
     );
+  }
+
+  getApproval(id: string): ApprovalRequest | undefined {
+    const row = this.db.prepare('SELECT * FROM approval_requests WHERE id = ?').get(id);
+    return row ? rowToApproval(row) : undefined;
   }
 
   insertHistory(row: Omit<TaskHistory, 'id'>): TaskHistory {
@@ -704,6 +712,10 @@ function rowToAgent(row: Record<string, unknown>): AgentStatus {
   };
 }
 
+function isResolvedBy(value: unknown): value is NonNullable<ApprovalRequest['resolvedBy']> {
+  return value === 'dashboard' || value === 'terminal' || value === 'auto-approve';
+}
+
 function rowToApproval(row: Record<string, unknown>): ApprovalRequest {
   const payload = parseJson(row.payload_json);
   const subagent = row.provider === 'claude' ? subagentOf(payload) : undefined;
@@ -717,6 +729,7 @@ function rowToApproval(row: Record<string, unknown>): ApprovalRequest {
     status: row.status as ApprovalRequest['status'],
     createdAt: String(row.created_at),
     resolvedAt: nullableString(row.resolved_at),
+    ...(isResolvedBy(row.resolved_by) ? { resolvedBy: row.resolved_by } : {}),
     ...(subagent ? { subagentId: subagent.id, ...(subagent.type ? { subagentType: subagent.type } : {}) } : {})
   };
 }
