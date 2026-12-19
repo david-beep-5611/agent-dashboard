@@ -23,6 +23,29 @@ export function stripAnsi(text: string): string {
     .replace(/\r/g, '');
 }
 
+const FAILURE_SCREEN_CHARS = 2000;
+
+// Formats the context block that a failed live scenario appends to its error:
+// the end of the terminal screen, the WebSocket frame types seen, and the scratch dir.
+export function describeFailure(
+  screen: string,
+  frames: Array<{ type: string }>,
+  dir: string,
+  hasSettings: boolean
+): string {
+  const counts = new Map<string, number>();
+  for (const frame of frames) counts.set(frame.type, (counts.get(frame.type) ?? 0) + 1);
+  const types = [...counts].map(([type, count]) => `${type} x${count}`).join(', ');
+  const tail = screen.length > FAILURE_SCREEN_CHARS ? screen.slice(screen.length - FAILURE_SCREEN_CHARS) : screen;
+  return [
+    'Terminal screen (last 2000 characters):',
+    tail,
+    `Hook frames since the start of this scenario: ${frames.length}${types ? ` (${types})` : ''}`,
+    `Scratch dir: ${dir}`,
+    `Scratch dir .claude/settings.json exists: ${hasSettings ? 'yes' : 'no'}`
+  ].join('\n');
+}
+
 export interface TerminalOptions {
   cwd: string;
   command: string;
