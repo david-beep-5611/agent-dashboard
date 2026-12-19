@@ -111,9 +111,10 @@ export class StateStore {
       this.db.upsertApproval(approval);
       agent.approval = approval;
     }
-    if (event.provider === 'claude') {
+    if (event.provider === 'claude' && event.type !== 'finished' && event.type !== 'error') {
       // Any tool event, from the main session or a subagent, must not flip a card to
-      // running while approvals are still pending.
+      // running while approvals are still pending. A Stop or an error ends the turn, so
+      // the card follows its normal reduction.
       agent = this.applyClaudeWaitingRule(agent);
       this.agents.set(agent.id, agent);
       this.db.upsertAgent(agent);

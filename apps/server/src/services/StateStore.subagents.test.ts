@@ -189,3 +189,20 @@ test('Grok regression: a later tool_started does not keep the card waiting_appro
   const started = store.applyEvent(toolEvent);
   assert.equal(started.agent.status, 'running');
 });
+
+test('a Claude Stop with pending rows left over leaves the card finished', () => {
+  const sessionId = randomUUID();
+  const { agentId } = claudePermission(sessionId, iso(0));
+
+  const stop = eventFromHook('claude', {
+    hook_event_name: 'Stop',
+    session_id: sessionId,
+    cwd: '/tmp/project',
+    last_assistant_message: 'done'
+  });
+  stop.ts = iso(1);
+  const result = store.applyEvent(stop);
+
+  assert.equal(result.agent.status, 'finished');
+  assert.equal(storedAgent(agentId)?.status, 'finished');
+});
