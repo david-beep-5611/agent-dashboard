@@ -231,7 +231,8 @@ export function createRouter(store: StateStore, ws: WebSocketHub) {
           json(res, { error: 'invalid approval action' }, 400);
           return;
         }
-        const approval = store.resolveApproval(id, action === 'approve' ? 'approved' : 'rejected');
+        const resolvedBy = url.searchParams.get('by') === 'auto-approve' ? 'auto-approve' : 'dashboard';
+        const approval = store.resolveApproval(id, action === 'approve' ? 'approved' : 'rejected', resolvedBy);
         if (!approval) {
           json(res, { error: 'approval not found' }, 404);
           return;

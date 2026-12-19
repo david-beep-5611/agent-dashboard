@@ -267,10 +267,19 @@ export class StateStore {
     });
   }
 
-  resolveApproval(id: string, status: 'approved' | 'rejected' | 'expired'): ApprovalRequest | undefined {
+  resolveApproval(
+    id: string,
+    status: 'approved' | 'rejected' | 'expired' | 'answered_in_terminal',
+    resolvedBy?: ApprovalRequest['resolvedBy']
+  ): ApprovalRequest | undefined {
     const approval = this.db.listApprovals().find((item) => item.id === id);
     if (!approval) return undefined;
-    const resolved = { ...approval, status, resolvedAt: new Date().toISOString() };
+    const resolved = {
+      ...approval,
+      status,
+      resolvedAt: new Date().toISOString(),
+      ...(resolvedBy ? { resolvedBy } : {})
+    };
     this.db.upsertApproval(resolved);
     const agent = this.agents.get(resolved.agentId);
     const hasPendingApproval = this.db.listApprovals().some((item) => item.agentId === resolved.agentId);

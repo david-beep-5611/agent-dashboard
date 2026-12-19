@@ -5,7 +5,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import { freePort } from '../system/harness.js';
+import { freePort, openWs } from '../system/harness.js';
 import { startStack, type Stack } from './stack.js';
 import { runForwarder } from './forwarder.js';
 import { permissionRequest, postToolUse, userPromptSubmit } from './claudeFixtures.js';
@@ -54,13 +54,24 @@ async function holdPermission(
 test('Approve on the card makes the forwarder print allow and exit 0', { timeout: 60000 }, async () => {
   const cwd = newCwd();
   const held = await holdPermission(stack, cwd, 'approve me');
+  const ws = await openWs(stack.server.baseUrl);
+  try {
+    await stack.browser.click(scoped(cwd, '.argo-questions .argo-approve'));
 
-  await stack.browser.click(scoped(cwd, '.argo-questions .argo-approve'));
+    const result = await held.done;
+    assert.equal(result.code, 0);
+    const body = JSON.parse(result.stdout) as { hookSpecificOutput: { decision: { behavior: string } } };
+    assert.equal(body.hookSpecificOutput.decision.behavior, 'allow');
 
-  const result = await held.done;
-  assert.equal(result.code, 0);
-  const body = JSON.parse(result.stdout) as { hookSpecificOutput: { decision: { behavior: string } } };
-  assert.equal(body.hookSpecificOutput.decision.behavior, 'allow');
+    const frame = await ws.next((message) =>
+      message.type === 'approval' &&
+      (message.payload.payload as { cwd?: string }).cwd === cwd &&
+      message.payload.status !== 'pending');
+    assert.equal(frame.type === 'approval' && frame.payload.status, 'approved');
+    assert.equal(frame.type === 'approval' && frame.payload.resolvedBy, 'dashboard');
+  } finally {
+    ws.close();
+  }
 });
 
 test('Reject on the card makes the forwarder print deny without interrupt', { timeout: 60000 }, async () => {
