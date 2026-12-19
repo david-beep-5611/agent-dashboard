@@ -2,7 +2,7 @@
 
 Updated: 2026-12-19 by planner
 
-- [ ] 1. Forwarder and decision semantics (Q3, Q4)
+- [~] 1. Forwarder and decision semantics (Q3, Q4)
 - [ ] 2. Subagent identity and the waiting rule (Q2, closes #4)
 - [ ] 3a. Outcome fields (Q7, database and API only)
 - [ ] 3b. Transcript rejection reader (probe P1-P4 first)
