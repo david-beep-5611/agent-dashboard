@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { serverConfig } from '../config.js';
 import { StateStore, eventFromHook } from '../services/StateStore.js';
 import { WebSocketHub } from '../ws/WebSocketHub.js';
+import { claudeHookResponse } from './claudeDecision.js';
 
 const publicDir = join(fileURLToPath(new URL('../../../web/dist', import.meta.url)));
 
@@ -211,7 +212,7 @@ export function createRouter(store: StateStore, ws: WebSocketHub) {
           const decisionStatus = toDecisionStatus(approval?.status);
           json(res, provider === 'grok'
             ? grokPermissionDecision(decisionStatus)
-            : claudePermissionDecision(decisionStatus));
+            : claudeHookResponse(approval));
           return;
         }
         json(res, { ok: true });
@@ -318,21 +319,6 @@ function isPermissionRequest(body: Record<string, unknown>): boolean {
 
 function isGrokPreToolUse(body: Record<string, unknown>): boolean {
   return String(body.hook_event_name ?? body.hookEventName ?? body.type ?? '') === 'pre_tool_use';
-}
-
-function claudePermissionDecision(status: ApprovalStatus): Record<string, unknown> {
-  const behavior = status === 'approved' ? 'allow' : 'deny';
-  const decision: Record<string, unknown> = { behavior };
-  if (behavior === 'deny') {
-    decision.message = status === 'expired' ? 'Approval timed out in Agent Monitor' : 'Rejected in Agent Monitor';
-    decision.interrupt = true;
-  }
-  return {
-    hookSpecificOutput: {
-      hookEventName: 'PermissionRequest',
-      decision
-    }
-  };
 }
 
 // Grok's PreToolUse hook gates a tool via a top-level decision object on stdout;

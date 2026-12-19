@@ -78,18 +78,19 @@ test('Claude timeout 0 is the default when the key is not set', { timeout: 30000
     const body = await (await held).json() as { hookSpecificOutput: { decision: { behavior: string; message?: string } } };
     assert.equal(body.hookSpecificOutput.decision.behavior, 'deny');
     assert.equal(body.hookSpecificOutput.decision.message, 'Rejected in Agent Monitor');
+    assert.equal('interrupt' in body.hookSpecificOutput.decision, false);
   } finally {
     ac.abort();
     await held.catch(() => undefined);
   }
 });
 
-test('a positive Claude timeout still denies with the timeout message', { timeout: 30000 }, async () => {
+test('a positive Claude timeout gives no decision', { timeout: 30000 }, async () => {
   const baseUrl = await boot({ AGENT_MONITOR_CLAUDE_APPROVAL_TIMEOUT_MS: '300' });
   const res = await holdHook(baseUrl, 'claude', randomUUID(), AbortSignal.timeout(10_000));
-  const body = await res.json() as { hookSpecificOutput: { decision: { behavior: string; message?: string } } };
-  assert.equal(body.hookSpecificOutput.decision.behavior, 'deny');
-  assert.equal(body.hookSpecificOutput.decision.message, 'Approval timed out in Agent Monitor');
+  assert.equal(res.status, 200);
+  const body = await res.json() as Record<string, unknown>;
+  assert.equal('hookSpecificOutput' in body, false);
 });
 
 test('Grok still uses AGENT_MONITOR_APPROVAL_TIMEOUT_MS', { timeout: 30000 }, async () => {
