@@ -34,7 +34,7 @@ if (uninstall) {
 function installClaude(file) {
   const config = readJson(file);
   config.hooks ??= {};
-  for (const event of ['PermissionRequest', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Notification', 'UserPromptSubmit', 'Stop', 'StopFailure', 'SessionEnd']) {
+  for (const event of ['PermissionRequest', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Notification', 'UserPromptSubmit', 'Stop', 'StopFailure', 'SubagentStop', 'SessionEnd']) {
     config.hooks[event] = withoutMonitor(config.hooks[event] ?? []);
     config.hooks[event].push({
       matcher: '*',

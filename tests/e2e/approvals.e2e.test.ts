@@ -5,10 +5,28 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import { freePort, openWs } from '../system/harness.js';
+import type { ApprovalRequest } from '@agent-monitor/shared';
+import { freePort, openWs, type WsClient } from '../system/harness.js';
 import { startStack, type Stack } from './stack.js';
 import { runForwarder } from './forwarder.js';
-import { permissionRequest, postToolUse, userPromptSubmit } from './claudeFixtures.js';
+import {
+  notification,
+  permissionRequest,
+  postToolUse,
+  preToolUse,
+  sessionEnd,
+  stop,
+  subagentStop,
+  userPromptSubmit
+} from './claudeFixtures.js';
+import {
+  makeTranscriptDir,
+  mainTranscriptPath,
+  subagentTranscriptPath,
+  writeApprovedResult,
+  writeRejection,
+  writeToolUse
+} from './transcripts.js';
 
 let stack: Stack;
 
@@ -324,5 +342,316 @@ test('Approve on a row that was answered elsewhere removes the row without an er
     assert.equal(await own.browser.evaluate<boolean>(`document.querySelector('.argo-error') === null`), true);
   } finally {
     await own.stop();
+  }
+});
+
+
+// ---- Terminal-first: answers given in the terminal are detected from later events. ----
+
+
+// The next `approval` frame of this cwd and command with the given status.
+async function frameFor(ws: WsClient, cwd: string, command: string, status: string): Promise<ApprovalRequest> {
+  const frame = await ws.next((message) =>
+    message.type === 'approval' &&
+    (message.payload.payload as { cwd?: string }).cwd === cwd &&
+    message.payload.summary.includes(command) &&
+    message.payload.status === status, 15000);
+  assert.equal(frame.type, 'approval');
+  return (frame as { payload: ApprovalRequest }).payload;
+}
+
+function questionCount(cwd: string, count: number): string {
+  return `(() => {
+    const state = ${cardState(cwd)};
+    return (state?.questions ?? 0) === ${count};
+  })()`;
+}
+
+// Sends one hook event through its own forwarder and checks that it exits cleanly.
+async function sendEvent(endpoint: string, payload: Record<string, unknown>): Promise<void> {
+  const result = await runForwarder(endpoint, payload).done;
+  assert.equal(result.code, 0);
+}
+
+function track(run: ReturnType<typeof runForwarder>): { exited: () => boolean } {
+  let done = false;
+  void run.done.then(() => { done = true; });
+  return { exited: () => done };
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('rule 1: a rejection in the transcript releases a held hook at the next event', { timeout: 90000 }, async () => {
+  const transcripts = makeTranscriptDir();
+  const ws = await openWs(stack.server.baseUrl);
+  try {
+    const sessionId = randomUUID();
+    const cwd = newCwd();
+    const endpoint = hookEndpoint(stack.server.baseUrl);
+    const main = mainTranscriptPath(transcripts.dir, sessionId);
+    const tag = randomUUID().slice(0, 8);
+    const mainCommand = `echo r1-main-${tag}`;
+    const subCommand = `echo r1-sub-${tag}`;
+    await sendEvent(endpoint, userPromptSubmit({ sessionId, cwd, prompt: 'rule one' }));
+
+    const heldMain = runForwarder(endpoint, permissionRequest({
+      sessionId, cwd, toolInput: { command: mainCommand }, transcriptPath: main
+    }));
+    await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 1));
+    const heldSub = runForwarder(endpoint, permissionRequest({
+      sessionId, cwd, toolInput: { command: subCommand }, agentId: 'agent-r1', agentType: 'builder', transcriptPath: main
+    }));
+    await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 2));
+
+    // The terminal prompts were answered "no": Claude wrote both rejections.
+    writeToolUse(main, { id: 'toolu_main', input: { command: mainCommand } });
+    writeRejection(main, 'toolu_main');
+    const subFile = subagentTranscriptPath(main, 'agent-r1');
+    writeToolUse(subFile, { id: 'toolu_sub', input: { command: subCommand } });
+    writeRejection(subFile, 'toolu_sub');
+
+    await sendEvent(endpoint, notification({ sessionId, cwd }));
+
+    for (const held of [heldMain, heldSub]) {
+      const result = await held.done;
+      assert.equal(result.code, 0);
+      assert.equal(result.stdout, '');
+    }
+    await stack.browser.waitFor(questionCount(cwd, 0));
+    for (const command of [mainCommand, subCommand]) {
+      const frame = await frameFor(ws, cwd, command, 'rejected');
+      assert.equal(frame.resolvedBy, 'terminal');
+    }
+  } finally {
+    ws.close();
+    transcripts.cleanup();
+  }
+});
+
+test('rule 2: only a matching PostToolUse of the same agent approves the row', { timeout: 90000 }, async () => {
+  const transcripts = makeTranscriptDir();
+  const ws = await openWs(stack.server.baseUrl);
+  try {
+    const sessionId = randomUUID();
+    const cwd = newCwd();
+    const endpoint = hookEndpoint(stack.server.baseUrl);
+    const command = `echo r2-${randomUUID().slice(0, 8)}`;
+    // A call that ran is not a rejection.
+    const main = mainTranscriptPath(transcripts.dir, sessionId);
+    writeToolUse(main, { id: 'toolu_ran', input: { command } });
+    writeApprovedResult(main, 'toolu_ran');
+    await sendEvent(endpoint, userPromptSubmit({ sessionId, cwd, prompt: 'rule two' }));
+
+    const held = runForwarder(endpoint, permissionRequest({
+      sessionId, cwd, toolInput: { command }, transcriptPath: main
+    }));
+    const state = track(held);
+    await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 1));
+
+    // None of these is the answer to this prompt.
+    await sendEvent(endpoint, preToolUse({ sessionId, cwd, toolInput: { command } }));
+    await sendEvent(endpoint, postToolUse({ sessionId, cwd, toolName: 'Bash', toolInput: { command: `${command} --other` } }));
+    await sendEvent(endpoint, postToolUse({
+      sessionId, cwd, toolName: 'Bash', toolInput: { command }, agentId: 'someone-else', agentType: 'builder'
+    }));
+    await sleep(500);
+    assert.equal(state.exited(), false);
+    assert.equal(await stack.browser.evaluate<boolean>(cardShows(cwd, 'Needs approval', 1)), true);
+
+    await sendEvent(endpoint, postToolUse({ sessionId, cwd, toolName: 'Bash', toolInput: { command } }));
+
+    const result = await held.done;
+    assert.equal(result.code, 0);
+    assert.equal(result.stdout, '');
+    await stack.browser.waitFor(questionCount(cwd, 0));
+    const frame = await frameFor(ws, cwd, command, 'approved');
+    assert.equal(frame.resolvedBy, 'terminal');
+  } finally {
+    ws.close();
+    transcripts.cleanup();
+  }
+});
+
+test('rule 3: Stop, SubagentStop and SessionEnd close only their own rows', { timeout: 120000 }, async () => {
+  const ws = await openWs(stack.server.baseUrl);
+  const sessionId = randomUUID();
+  const cwd = newCwd();
+  const endpoint = hookEndpoint(stack.server.baseUrl);
+  const tag = randomUUID().slice(0, 8);
+  const commands = { main: `echo r3-main-${tag}`, a: `echo r3-a-${tag}`, b: `echo r3-b-${tag}`, c: `echo r3-c-${tag}` };
+  await sendEvent(endpoint, userPromptSubmit({ sessionId, cwd, prompt: 'rule three' }));
+
+  const runs = {
+    main: runForwarder(endpoint, permissionRequest({ sessionId, cwd, toolInput: { command: commands.main } })),
+    a: undefined as ReturnType<typeof runForwarder> | undefined,
+    b: undefined as ReturnType<typeof runForwarder> | undefined,
+    c: undefined as ReturnType<typeof runForwarder> | undefined
+  };
+  await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 1));
+  runs.a = runForwarder(endpoint, permissionRequest({
+    sessionId, cwd, toolInput: { command: commands.a }, agentId: 'agent-a', agentType: 'builder'
+  }));
+  await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 2));
+  runs.b = runForwarder(endpoint, permissionRequest({
+    sessionId, cwd, toolInput: { command: commands.b }, agentId: 'agent-b', agentType: 'reviewer'
+  }));
+  await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 3));
+  runs.c = runForwarder(endpoint, permissionRequest({
+    sessionId, cwd, toolInput: { command: commands.c }, agentId: 'agent-c', agentType: 'probe'
+  }));
+  await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 4));
+  const states = { main: track(runs.main), a: track(runs.a), b: track(runs.b), c: track(runs.c) };
+
+  try {
+    // SubagentStop closes agent A only.
+    await sendEvent(endpoint, subagentStop({ sessionId, cwd, agentId: 'agent-a', agentType: 'builder' }));
+    const resultA = await runs.a.done;
+    assert.equal(resultA.code, 0);
+    assert.equal(resultA.stdout, '');
+    assert.equal((await frameFor(ws, cwd, commands.a, 'answered_in_terminal')).resolvedBy, 'terminal');
+    await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 3));
+    assert.deepEqual([states.main.exited(), states.b.exited(), states.c.exited()], [false, false, false]);
+
+    // The other subagent's row is still actionable on the dashboard.
+    assert.equal(await stack.browser.evaluate<boolean>(answer(cwd, commands.b, 'argo-approve')), true);
+    const resultB = await runs.b.done;
+    assert.equal(decisionOf(resultB.stdout), 'allow');
+    await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 2));
+
+    // A main Stop closes the main row, and the subagent C keeps waiting.
+    await sendEvent(endpoint, stop({ sessionId, cwd }));
+    const resultMain = await runs.main.done;
+    assert.equal(resultMain.code, 0);
+    assert.equal(resultMain.stdout, '');
+    assert.equal((await frameFor(ws, cwd, commands.main, 'answered_in_terminal')).resolvedBy, 'terminal');
+    await sleep(500);
+    assert.equal(states.c.exited(), false);
+
+    // SessionEnd closes whatever is left.
+    await sendEvent(endpoint, sessionEnd({ sessionId, cwd }));
+    const resultC = await runs.c.done;
+    assert.equal(resultC.code, 0);
+    assert.equal(resultC.stdout, '');
+    assert.equal((await frameFor(ws, cwd, commands.c, 'answered_in_terminal')).resolvedBy, 'terminal');
+    await stack.browser.waitFor(questionCount(cwd, 0));
+  } finally {
+    ws.close();
+    for (const run of [runs.main, runs.a, runs.b, runs.c]) run?.kill('SIGKILL');
+  }
+});
+
+test('rule 4: a killed hook expires the row without an outcome owner', { timeout: 60000 }, async () => {
+  const ws = await openWs(stack.server.baseUrl);
+  try {
+    const cwd = newCwd();
+    const command = `echo r4-kill-${randomUUID().slice(0, 8)}`;
+    const held = runForwarder(hookEndpoint(stack.server.baseUrl), permissionRequest({
+      sessionId: randomUUID(), cwd, toolInput: { command }
+    }));
+    await stack.browser.waitFor(cardAttention(cwd));
+
+    // Claude kills the hook at its 600 s limit.
+    held.kill('SIGTERM');
+    await held.done;
+
+    const frame = await frameFor(ws, cwd, command, 'expired');
+    assert.equal(frame.resolvedBy, undefined);
+  } finally {
+    ws.close();
+  }
+});
+
+test('rule 4: the server timeout expires the row and gives no decision', { timeout: 90000 }, async () => {
+  const own = await startStack({ AGENT_MONITOR_CLAUDE_APPROVAL_TIMEOUT_MS: '1500' });
+  const ws = await openWs(own.server.baseUrl);
+  try {
+    const cwd = newCwd();
+    const command = `echo r4-timeout-${randomUUID().slice(0, 8)}`;
+    const result = await runForwarder(hookEndpoint(own.server.baseUrl), permissionRequest({
+      sessionId: randomUUID(), cwd, toolInput: { command }
+    })).done;
+    assert.equal(result.code, 0);
+    assert.equal(result.stdout, '');
+    const frame = await frameFor(ws, cwd, command, 'expired');
+    assert.equal(frame.resolvedBy, undefined);
+  } finally {
+    ws.close();
+    await own.stop();
+  }
+});
+
+test('the terminal is master: an expired row is upgraded and then final', { timeout: 120000 }, async () => {
+  const transcripts = makeTranscriptDir();
+  const ws = await openWs(stack.server.baseUrl);
+  try {
+    const sessionId = randomUUID();
+    const cwd = newCwd();
+    const endpoint = hookEndpoint(stack.server.baseUrl);
+    const main = mainTranscriptPath(transcripts.dir, sessionId);
+    const tag = randomUUID().slice(0, 8);
+    const approvedCommand = `echo master-ok-${tag}`;
+    const rejectedCommand = `echo master-no-${tag}`;
+    await sendEvent(endpoint, userPromptSubmit({ sessionId, cwd, prompt: 'terminal is master' }));
+
+    const ids: Record<string, string> = {};
+    for (const command of [approvedCommand, rejectedCommand]) {
+      const held = runForwarder(endpoint, permissionRequest({
+        sessionId, cwd, toolInput: { command }, transcriptPath: main
+      }));
+      ids[command] = (await frameFor(ws, cwd, command, 'pending')).id;
+      held.kill('SIGTERM');
+      await held.done;
+      await frameFor(ws, cwd, command, 'expired');
+    }
+
+    // A matching PostToolUse and a transcript rejection upgrade the expired rows.
+    await sendEvent(endpoint, postToolUse({ sessionId, cwd, toolName: 'Bash', toolInput: { command: approvedCommand } }));
+    assert.equal((await frameFor(ws, cwd, approvedCommand, 'approved')).resolvedBy, 'terminal');
+    writeToolUse(main, { id: 'toolu_master', input: { command: rejectedCommand } });
+    writeRejection(main, 'toolu_master');
+    await sendEvent(endpoint, notification({ sessionId, cwd }));
+    assert.equal((await frameFor(ws, cwd, rejectedCommand, 'rejected')).resolvedBy, 'terminal');
+
+    // A dashboard click on an upgraded row finds nothing to change.
+    for (const command of [approvedCommand, rejectedCommand]) {
+      const click = await fetch(`${stack.server.baseUrl}/api/approvals/${ids[command]}/approve`, { method: 'POST' });
+      assert.equal(click.status, 404);
+    }
+    const dashboardFrames = ws.messages.filter((message) =>
+      message.type === 'approval' &&
+      (message.payload.payload as { cwd?: string }).cwd === cwd &&
+      message.payload.resolvedBy === 'dashboard');
+    assert.equal(dashboardFrames.length, 0);
+  } finally {
+    ws.close();
+    transcripts.cleanup();
+  }
+});
+
+test('the terminal is master only within the turn: a new prompt ends the upgrade window (1b)', { timeout: 90000 }, async () => {
+  const ws = await openWs(stack.server.baseUrl);
+  try {
+    const sessionId = randomUUID();
+    const cwd = newCwd();
+    const endpoint = hookEndpoint(stack.server.baseUrl);
+    const command = `echo turn-${randomUUID().slice(0, 8)}`;
+    await sendEvent(endpoint, userPromptSubmit({ sessionId, cwd, prompt: 'first turn' }));
+    const held = runForwarder(endpoint, permissionRequest({ sessionId, cwd, toolInput: { command } }));
+    await frameFor(ws, cwd, command, 'pending');
+    held.kill('SIGTERM');
+    await held.done;
+    await frameFor(ws, cwd, command, 'expired');
+
+    await sendEvent(endpoint, userPromptSubmit({ sessionId, cwd, prompt: 'second turn' }));
+    await sendEvent(endpoint, postToolUse({ sessionId, cwd, toolName: 'Bash', toolInput: { command } }));
+    await sleep(500);
+
+    const upgraded = ws.messages.some((message) =>
+      message.type === 'approval' &&
+      (message.payload.payload as { cwd?: string }).cwd === cwd &&
+      message.payload.status === 'approved');
+    assert.equal(upgraded, false);
+  } finally {
+    ws.close();
   }
 });

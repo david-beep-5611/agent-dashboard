@@ -190,10 +190,12 @@ export function createRouter(store: StateStore, ws: WebSocketHub) {
         // Tool events arrive many times per second and the incremental agent/approval/
         // history messages below already carry the change. A full snapshot runs several
         // SQL queries, so only rebuild it when stats or the approval list shifted.
-        if (result.completed || result.approval) {
+        if (result.completed || result.approval || result.resolved.length) {
           ws.broadcast({ type: 'snapshot', payload: store.snapshot() });
         }
         ws.broadcast({ type: 'agent', payload: result.agent });
+        // Rows the terminal answered: the card drops them, and their held hooks were released.
+        for (const resolved of result.resolved) ws.broadcast({ type: 'approval', payload: resolved });
         if (result.approval) ws.broadcast({ type: 'approval', payload: result.approval });
         if (result.history) ws.broadcast({ type: 'history', payload: result.history });
         if (approvalPromise && result.approval) {

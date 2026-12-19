@@ -3,7 +3,8 @@ import { AppDatabase } from '../db/Database.js';
 import { MAX_TIMER_MS } from '../util/approvalTimeout.js';
 import { subagentOf } from '../util/claudeApproval.js';
 import { newId, stableId } from '../util/ids.js';
-import { taskStartFromTranscriptFile } from '../util/claudeTranscript.js';
+import { isUserRejectedCall, taskStartFromTranscriptFile } from '../util/claudeTranscript.js';
+import { planTerminalAnswers } from './terminalAnswers.js';
 import { cleanTaskText } from '../util/taskText.js';
 import { isRecentFinishedClaude } from './recentFinished.js';
 
@@ -90,7 +91,13 @@ export class StateStore {
     return { agent: merged, changed };
   }
 
-  applyEvent(event: AgentEvent): { agent: AgentStatus; approval?: ApprovalRequest; completed?: boolean; history?: TaskHistory } {
+  applyEvent(event: AgentEvent): {
+    agent: AgentStatus;
+    approval?: ApprovalRequest;
+    completed?: boolean;
+    history?: TaskHistory;
+    resolved: ApprovalRequest[];
+  } {
     this.db.insertEvent(event);
     const current = this.ensureAgent(event);
     let agent = reduceAgent(current, event);
@@ -105,6 +112,10 @@ export class StateStore {
       });
     }
 
+    // A later event can show that the terminal answered an open prompt. Close those rows
+    // (and release their held hooks) before any new approval of this event is created.
+    const resolved = event.provider === 'claude' ? this.applyTerminalAnswers(agent, event) : [];
+
     let approval: ApprovalRequest | undefined;
     if (event.type === 'approval_requested') {
       approval = createApproval(agent, event);
@@ -116,6 +127,20 @@ export class StateStore {
       // running while approvals are still pending. A Stop or an error ends the turn, so
       // the card follows its normal reduction.
       agent = this.applyClaudeWaitingRule(agent);
+      this.agents.set(agent.id, agent);
+      this.db.upsertAgent(agent);
+    }
+    if (resolved.length && agent.status === 'waiting_approval' && !this.hasPendingApproval(agent.id)) {
+      // The event itself does not move the card (a Notification, a SessionEnd), and the
+      // last prompt was answered in the terminal: nothing is waiting any more.
+      agent = {
+        ...agent,
+        status: 'idle',
+        currentTool: undefined,
+        waitingFor: undefined,
+        activeSince: undefined,
+        approval: undefined
+      };
       this.agents.set(agent.id, agent);
       this.db.upsertAgent(agent);
     }
@@ -161,7 +186,7 @@ export class StateStore {
       this.activeTasks.delete(agent.id);
     }
 
-    return { agent, approval, completed, history };
+    return { agent, approval, completed, history, resolved };
   }
 
   snapshot(
@@ -310,6 +335,66 @@ export class StateStore {
     return resolved;
   }
 
+  private hasPendingApproval(agentId: string): boolean {
+    return this.db.listApprovals().some((item) => item.agentId === agentId);
+  }
+
+  // Terminal detection: asks the planner which open (or recently expired) Claude rows
+  // this event shows to be answered in the terminal, and resolves them as `terminal`.
+  private applyTerminalAnswers(agent: AgentStatus, event: AgentEvent): ApprovalRequest[] {
+    const payload = event.payload as Record<string, unknown>;
+    const pending = this.db.listApprovals().filter((item) => item.agentId === agent.id && item.provider === 'claude');
+    // Most events find nothing to answer: keep that path to two cheap queries.
+    if (!pending.length && !this.db.listExpiredApprovals(agent.id, undefined, 1).length) return [];
+    // Only rows of the current turn can be upgraded; without a recorded prompt only the limit bounds it.
+    const since = this.db.findLatestTaskStart(agent.id, event.ts)?.startedAt;
+    const expired = this.db.listExpiredApprovals(agent.id, since, TERMINAL_EXPIRED_LIMIT);
+    const eventTranscript = transcriptPathOf(payload);
+    const planned = planTerminalAnswers({
+      hookEvent: String(payload.hook_event_name ?? payload.hookEventName ?? ''),
+      subagentId: subagentOf(payload)?.id,
+      toolName: getToolName(payload),
+      toolInput: payload.tool_input ?? payload.toolInput,
+      pending,
+      expired,
+      isUserRejected: (approval) => {
+        const transcriptPath = transcriptPathOf(approval.payload) ?? eventTranscript;
+        if (!transcriptPath) return false;
+        const row = typeof approval.payload === 'object' && approval.payload !== null
+          ? approval.payload as Record<string, unknown>
+          : {};
+        return isUserRejectedCall(transcriptPath, {
+          sessionId: agent.providerInstanceId,
+          subagentId: approval.subagentId,
+          toolName: approval.toolName,
+          toolInput: row.tool_input
+        });
+      }
+    });
+    const resolved: ApprovalRequest[] = [];
+    for (const answer of planned) {
+      const row = this.resolveTerminalApproval(answer.id, answer.status);
+      if (row) resolved.push(row);
+    }
+    return resolved;
+  }
+
+  // Only the terminal path may take an `expired` row. A row that already carries a
+  // terminal outcome is final. It does not touch the card: the caller applies the waiting rule.
+  private resolveTerminalApproval(id: string, status: 'approved' | 'rejected' | 'answered_in_terminal'): ApprovalRequest | undefined {
+    const row = this.db.getApproval(id);
+    if (!row || (row.status !== 'pending' && row.status !== 'expired') || row.resolvedBy === 'terminal') return undefined;
+    const resolved: ApprovalRequest = { ...row, status, resolvedBy: 'terminal', resolvedAt: new Date().toISOString() };
+    this.db.upsertApproval(resolved);
+    const waiter = this.approvalWaiters.get(id);
+    if (waiter) {
+      clearTimeout(waiter.timer);
+      this.approvalWaiters.delete(id);
+      waiter.resolve(resolved);
+    }
+    return resolved;
+  }
+
   // Claude waiting rule: while the card has pending approvals it is waiting_approval and
   // shows the newest one. With none pending the card is returned unchanged.
   private applyClaudeWaitingRule(agent: AgentStatus): AgentStatus {
@@ -392,6 +477,16 @@ export class StateStore {
       if (approval.agentId === agentId) this.resolveApproval(approval.id, 'expired');
     }
   }
+}
+
+// How many expired rows of a card the terminal detection looks at per event.
+const TERMINAL_EXPIRED_LIMIT = 50;
+
+function transcriptPathOf(payload: unknown): string | undefined {
+  if (typeof payload !== 'object' || payload === null) return undefined;
+  const record = payload as Record<string, unknown>;
+  const value = record.transcript_path ?? record.transcriptPath;
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
 function providerApprovalTtlMs(): number {
