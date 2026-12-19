@@ -62,4 +62,3 @@ Check every report against these cases before going on:
 
 - Before any `git commit`, `git merge` or `gh pr create`, run `git branch --show-current` and confirm it is not `main`.
 - Background agents: wait for their completion notification. Do not poll their output.
-- If an agent stops mid-task without a report, check `ss -ltn 'sport = :8787'` first (see Workflow A.3) before starting it again.
