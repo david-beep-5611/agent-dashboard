@@ -104,8 +104,8 @@ function idle(db: DatabaseSync, sessionId: string, at: number): void {
   insertMessage(db, sessionId, 'idle', at, { outcome: 'succeeded', time: { created: at } });
 }
 
-function makeSource(db: DatabaseSync) {
-  const store = openCodeStore(db);
+function makeSource(db: DatabaseSync, now: () => number) {
+  const store = openCodeStore(db, { now });
   const liveIds = new Set<string>();
   return {
     liveIds,
@@ -117,14 +117,15 @@ function makeSource(db: DatabaseSync) {
   };
 }
 
-function setup() {
-  const db = new DatabaseSync(':memory:');
-  createV2Schema(db);
-  return { db, ...makeSource(db) };
-}
-
 const minute = 60 * 1000;
 const base = Date.now() - 60 * minute;
+
+// The store clock is injected: by default 20 minutes after `base`, so busy fixtures are not stale.
+function setup(now: () => number = () => base + 20 * minute) {
+  const db = new DatabaseSync(':memory:');
+  createV2Schema(db);
+  return { db, ...makeSource(db, now) };
+}
 const iso = (ms: number) => new Date(ms).toISOString();
 
 // ---- tests ----
@@ -251,6 +252,20 @@ test('a busy open turn ending in a completed tool-calls message is not recorded,
   syncOpenCodeHistory(source, appDb);
   const rows = appDb.listSessionHistory(id);
   assert.deepEqual(rows.map((r) => [r.task, r.resultSummary]), [['earlier task', 'earlier result']]);
+});
+
+test('a stale-busy session (service crashed mid-turn) records its trailing turn', () => {
+  const { db, source } = setup(() => base + 40 * minute);
+  const id = 'ses_stale_busy';
+  insertSession(db, { id, time_created: base, time_busy: base + 1 * minute });
+  user(db, id, base + 1 * minute, 'crashed task');
+  assistant(db, id, base + 2 * minute, { finish: 'tool-calls' });
+
+  assert.equal(source.getActiveSessions()[0].activity?.busy, false);
+  syncOpenCodeHistory(source, appDb);
+  const rows = appDb.listSessionHistory(id);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].task, 'crashed task');
 });
 
 test('a session that is neither live nor busy records its trailing user turn', () => {

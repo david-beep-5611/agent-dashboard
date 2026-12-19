@@ -48,14 +48,13 @@ export class OpenCodeProvider implements AgentProvider {
   async discover(): Promise<AgentInstance[]> {
     const now = new Date().toISOString();
     const processRows = await listProcesses();
-    const classified = processRows.filter((row) => !isStoppedProcess(row)).map((row) => ({ row, kind: classifyOpencodeCommand(row.command) }));
-    const hostAlive = classified.some((item) => item.kind === 'host');
-    const tuis: TuiProcess[] = classified
-      .filter((item) => item.kind === 'tui')
-      .map(({ row }) => ({ pid: row.pid, startedAt: row.startedAt, cwd: processCwd(row), command: row.command }));
+    // Only TUIs get cards; `host` and `ignore` processes (serve, run, ...) are not shown.
+    const tuis: TuiProcess[] = processRows
+      .filter((row) => !isStoppedProcess(row) && classifyOpencodeCommand(row.command) === 'tui')
+      .map((row) => ({ pid: row.pid, startedAt: row.startedAt, cwd: processCwd(row), command: row.command }));
     const db = this.getDatabase();
     const sessions = db ? this.store!.sessions({ limit: 100, includeArchived: false }) : [];
-    const cards = planLiveCards({ tuis, hostAlive, sessions });
+    const cards = planLiveCards({ tuis, sessions });
     const startedAtByPid = new Map(tuis.map((item) => [item.pid, item.startedAt]));
     const seen = new Set<string>();
 
@@ -85,7 +84,7 @@ export class OpenCodeProvider implements AgentProvider {
     return [...this.cache.values()].filter((agent) => agent.status !== 'idle');
   }
 
-  private buildSessionCard(session: OpenCodeSession, pid: number | undefined, status: LiveStatus, now: string): string {
+  private buildSessionCard(session: OpenCodeSession, pid: number, status: LiveStatus, now: string): string {
     const id = stableId(this.type, session.id);
     const existing = this.cache.get(id);
     const task = this.sessionTask(session) ?? existing?.task ?? session.title;
@@ -107,7 +106,6 @@ export class OpenCodeProvider implements AgentProvider {
         tokensInput: session.tokens_input,
         tokensOutput: session.tokens_output,
         updatedAt: new Date(session.time_updated).toISOString(),
-        ...(pid === undefined ? { host: true } : {}),
         ...(status === 'waiting_input' && session.activity?.outcome ? { idleOutcome: session.activity.outcome } : {})
       }
     });

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { openCodeStore } from './opencodeStore.js';
+import { OPENCODE_STALE_BUSY_MS, openCodeStore } from './opencodeStore.js';
 import type { OpenCodeSession } from './opencodeStore.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-monitor-opencode-sync-adv-'));
@@ -44,6 +44,8 @@ class World {
   liveIds = new Set<string>();
   // When set, getActiveSessions serves this stale snapshot (simulates sessions() read before messages() change).
   frozenSessions?: OpenCodeSession[];
+  // Injected store clock: 10 minutes after `base`, so busy fixtures are fresh unless a test moves it.
+  now = base + 10 * minute;
   constructor() { this.db.exec(SCHEMA); }
 
   session(id: string, createdAt: number, extra: { updated?: number; busy?: number | null; idle?: number | null; parent?: string } = {}): void {
@@ -72,7 +74,7 @@ class World {
   idle(sessionId: string, at: number): void { this.message(sessionId, 'idle', at, { outcome: 'succeeded', time: { created: at } }); }
 
   sync() {
-    const store = openCodeStore(this.db);
+    const store = openCodeStore(this.db, { now: () => this.now });
     return syncOpenCodeHistory({
       getActiveSessions: () => this.frozenSessions ?? store.sessions({ includeArchived: true }),
       getSessionMessages: (id) => store.messages(id),
@@ -391,7 +393,7 @@ test('race: sessions() snapshot taken before the turn started, messages() read a
   w.user(id, base + 1_000, 'earlier');
   w.assistant(id, base + 2_000, { text: 'earlier done', completed: base + 3_000 });
   w.sync();
-  const store = openCodeStore(w.db);
+  const store = openCodeStore(w.db, { now: () => w.now });
   w.frozenSessions = store.sessions({ includeArchived: true }); // idle snapshot
   // The turn starts and gets a completed tool-calls message after the snapshot.
   w.user(id, base + 10_000, 'in flight');
@@ -448,7 +450,7 @@ test('trailing interrupted turn: its endedAt drifts with unrelated session updat
   assert.equal(rows(id).length, 1);
 });
 
-test('documented risk: a stale busy flag (service killed mid-turn) keeps the last turn out of history for ever', () => {
+test('a stale busy flag (service killed mid-turn) holds the last turn back only until the 30 minute cap', () => {
   const w = new World();
   const id = 'ses_stale_busy';
   w.session(id, base, { busy: base + 10_000, idle: base + 5_000 });
@@ -459,9 +461,10 @@ test('documented risk: a stale busy flag (service killed mid-turn) keeps the las
   w.assistant(id, base + 11_000, { text: 'partial', finish: 'tool-calls', completed: base + 12_000 });
   w.sync();
   assert.deepEqual(rows(id).map((x) => x.task), ['finished before the crash']);
-  // No host alive any more, days later: still busy by the time columns, so the interrupted turn never lands.
+  // The service never comes back: once the busy flag is older than the cap the interrupted turn lands.
+  w.now = base + 11_000 + OPENCODE_STALE_BUSY_MS + 1;
   w.sync();
-  assert.deepEqual(rows(id).map((x) => x.task), ['finished before the crash']);
+  assert.deepEqual(rows(id).map((x) => x.task), ['finished before the crash', 'killed mid turn']);
 });
 
 test('live TUI session: the trailing question is not recorded while live, and is recorded once the TUI is gone', () => {

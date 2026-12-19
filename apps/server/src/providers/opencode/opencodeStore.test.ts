@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { openCodeStore } from './opencodeStore.js';
+import { OPENCODE_REDETECT_MS, OPENCODE_STALE_BUSY_MS, openCodeStore } from './opencodeStore.js';
 
 // Fixture: only the legacy columns that are actually read by the legacy adapter.
 function createLegacySchema(db: DatabaseSync): void {
@@ -383,7 +383,7 @@ test('v2 activity.busy follows time_busy and time_idle', () => {
   insertV2Session(db, { id: 'fresh' });
 
   const busy = Object.fromEntries(
-    openCodeStore(db).sessions({ includeArchived: false }).map((s) => [s.id, s.activity?.busy])
+    openCodeStore(db, { now: () => 1_000 }).sessions({ includeArchived: false }).map((s) => [s.id, s.activity?.busy])
   );
   assert.deepEqual(busy, {
     busy_no_idle: true,
@@ -393,6 +393,52 @@ test('v2 activity.busy follows time_busy and time_idle', () => {
     never_busy: false,
     fresh: false
   });
+});
+
+test('v2 busy session with a recent message is busy', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  const now = 10 * OPENCODE_STALE_BUSY_MS;
+  insertV2Session(db, { id: 'a', time_busy: now - 5 * 60_000 });
+  insertV2Message(db, 'm1', 'a', 'user', 1, now - 60_000, { text: 'x' });
+
+  const [s] = openCodeStore(db, { now: () => now }).sessions({ includeArchived: false });
+  assert.equal(s.activity?.busy, true);
+});
+
+test('v2 busy 31 minutes ago with no newer message is not busy', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  const now = 10 * OPENCODE_STALE_BUSY_MS;
+  insertV2Session(db, { id: 'a', time_busy: now - 31 * 60_000 });
+  insertV2Message(db, 'm1', 'a', 'user', 1, now - 40 * 60_000, { text: 'x' });
+
+  const [s] = openCodeStore(db, { now: () => now }).sessions({ includeArchived: false });
+  assert.equal(s.activity?.busy, false);
+});
+
+test('v2 busy 31 minutes ago but a message 1 minute ago is still busy', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  const now = 10 * OPENCODE_STALE_BUSY_MS;
+  insertV2Session(db, { id: 'a', time_busy: now - 31 * 60_000 });
+  insertV2Message(db, 'm1', 'a', 'assistant', 1, now - 60_000, {});
+
+  const [s] = openCodeStore(db, { now: () => now }).sessions({ includeArchived: false });
+  assert.equal(s.activity?.busy, true);
+});
+
+test('v2 busy exactly 30 minutes ago is not busy', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  const now = 10 * OPENCODE_STALE_BUSY_MS;
+  insertV2Session(db, { id: 'a', time_busy: now - OPENCODE_STALE_BUSY_MS });
+  insertV2Session(db, { id: 'b', time_busy: now - OPENCODE_STALE_BUSY_MS + 1 });
+
+  const busy = Object.fromEntries(
+    openCodeStore(db, { now: () => now }).sessions({ includeArchived: false }).map((s) => [s.id, s.activity?.busy])
+  );
+  assert.deepEqual(busy, { a: false, b: true });
 });
 
 test('v2 activity.outcome maps known values only', () => {
@@ -570,4 +616,56 @@ test('v2 session_part query failure means no parts, inline text is kept', () => 
   db.exec('DROP TABLE session_part');
 
   assert.deepEqual(store.messages('ses_1').map((m) => m.content), ['inline']);
+});
+
+// ---- re-detection while the store is not v2 ----
+
+test('a missing-table store is not re-checked within the interval, then picks up v2', () => {
+  const db = inMemoryDb();
+  let clock = 5_000_000;
+  const store = openCodeStore(db, { now: () => clock });
+  assert.deepEqual(store.sessions({ includeArchived: false }), []);
+
+  createV2Schema(db);
+  insertV2Session(db, { id: 'ses_new', time_created: 1, time_updated: 2 });
+  clock += OPENCODE_REDETECT_MS - 1;
+  assert.deepEqual(store.sessions({ includeArchived: false }), [], 'too early: still the empty store');
+
+  clock += 1;
+  assert.deepEqual(store.sessions({ includeArchived: false }).map((s) => s.id), ['ses_new']);
+});
+
+test('a legacy store switches to v2 when the v2 tables appear', () => {
+  const db = inMemoryDb();
+  createLegacySchema(db);
+  insertSession(db, { id: 'legacy_1', directory: '/a', time_created: 1, time_updated: 2 });
+  let clock = 1_000;
+  const store = openCodeStore(db, { now: () => clock });
+  assert.deepEqual(store.sessions({ includeArchived: false }).map((s) => s.id), ['legacy_1']);
+
+  createV2Schema(db);
+  insertV2Session(db, { id: 'v2_1', time_created: 1, time_updated: 2 });
+  clock += OPENCODE_REDETECT_MS;
+  assert.deepEqual(store.sessions({ includeArchived: false }).map((s) => s.id), ['v2_1']);
+});
+
+test('once v2 is detected, sqlite_master is not queried again', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  let detections = 0;
+  const prepare = db.prepare.bind(db);
+  db.prepare = ((sql: string) => {
+    if (sql.includes('sqlite_master')) detections++;
+    return prepare(sql);
+  }) as typeof db.prepare;
+
+  let clock = 0;
+  const store = openCodeStore(db, { now: () => clock });
+  assert.equal(detections, 1);
+  for (let i = 0; i < 5; i++) {
+    clock += 10 * OPENCODE_REDETECT_MS;
+    store.sessions({ includeArchived: false });
+    store.messages('x');
+  }
+  assert.equal(detections, 1);
 });
