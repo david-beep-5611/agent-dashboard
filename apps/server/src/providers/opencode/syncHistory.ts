@@ -1,7 +1,6 @@
 import type { AgentEvent, TaskHistory } from '@agent-monitor/shared';
 import type { AppDatabase } from '../../db/Database.js';
-import type { OpenCodeMessage } from './opencodeStore.js';
-import type { OpenCodeProvider } from './OpenCodeProvider.js';
+import type { OpenCodeMessage, OpenCodeSession } from './opencodeStore.js';
 import { stableId } from '../../util/ids.js';
 import { cleanTaskText } from '../../util/taskText.js';
 import { serverConfig } from '../../config.js';
@@ -26,20 +25,26 @@ export interface OpenCodeHistorySync {
   upserted: TaskHistory[];
 }
 
+export interface OpenCodeHistorySource {
+  getActiveSessions(): OpenCodeSession[];
+  getSessionMessages(sessionId: string): OpenCodeMessage[];
+  getLiveSessionIds(): Set<string>;
+}
+
 // 返回新增/更新的历史卷宗（供调用方广播，让前端无需手动刷新）
-export function syncOpenCodeHistory(provider: OpenCodeProvider, db: AppDatabase): OpenCodeHistorySync {
+export function syncOpenCodeHistory(source: OpenCodeHistorySource, db: AppDatabase): OpenCodeHistorySync {
   const result: OpenCodeHistorySync = { upserted: [] };
   try {
-    const sessions = provider.getActiveSessions();
+    const sessions = source.getActiveSessions();
     if (!sessions || sessions.length === 0) return result;
 
-    const liveIds = provider.getLiveSessionIds();
+    const liveIds = source.getLiveSessionIds();
     const cutoff = serverConfig.historyDays > 0
       ? Date.now() - serverConfig.historyDays * 24 * 60 * 60 * 1000
       : undefined;
 
     for (const session of sessions) {
-      const isLive = liveIds.has(session.id);
+      const isLive = liveIds.has(session.id) || session.activity?.busy === true;
       // 死会话在更新时间不变时无需重扫；活会话每轮都扫，以捕获新完成的问答回合
       if (!isLive) {
         if (syncState.processedSessions.get(session.id) === session.time_updated) {
@@ -47,7 +52,7 @@ export function syncOpenCodeHistory(provider: OpenCodeProvider, db: AppDatabase)
         }
       }
 
-      const messages = provider.getSessionMessages(session.id);
+      const messages = source.getSessionMessages(session.id);
       if (!isLive) syncState.processedSessions.set(session.id, session.time_updated);
       if (!messages || messages.length === 0) {
         continue;
@@ -60,7 +65,7 @@ export function syncOpenCodeHistory(provider: OpenCodeProvider, db: AppDatabase)
       let legacyHistory = db.getHistoryByProviderInstance(session.id)
         .find((row) => row.startedAt === sessionCreatedIso);
 
-      const turns = completedTurns(messages);
+      const turns = completedTurns(messages, session.activity?.busy === true);
       // 进程已退出的会话：末尾若还有提问但回复未完成（被打断/中途关闭），补记一条以免丢记录
       if (!isLive) {
         const trailing = trailingIncompleteTurn(messages, session);
@@ -72,8 +77,8 @@ export function syncOpenCodeHistory(provider: OpenCodeProvider, db: AppDatabase)
         const startedAt = new Date(turn.startedAt).toISOString();
         const endedAt = new Date(turn.endedAt).toISOString();
         const task = cleanTaskText(turn.task);
-        const resultSummary = turn.result.trim() || undefined;
-        if (!task && !resultSummary) {
+        const turnResult = turn.result.trim() || undefined;
+        if (!task && !turnResult) {
           continue;
         }
 
@@ -81,6 +86,10 @@ export function syncOpenCodeHistory(provider: OpenCodeProvider, db: AppDatabase)
         const turnHistory = db.findHistoryByTaskStart(agentId, startedAt);
         const existing = turnHistory ?? legacyHistory;
         legacyHistory = undefined;
+        // 重扫时 v2 文本可能缺失：沿用已存的非空结果，避免被空结果覆盖
+        const storedResult = turnResult === undefined && existing?.resultSummary?.trim() ? existing.resultSummary : undefined;
+        const resultSummary = storedResult ?? turnResult;
+        const resultText = storedResult ?? turn.result;
         if (!existing && db.hasSyncedProviderHistoryTurn('opencode', session.id, startedAt)) {
           continue;
         }
@@ -105,7 +114,7 @@ export function syncOpenCodeHistory(provider: OpenCodeProvider, db: AppDatabase)
           const updated = db.updateHistory(existing.id, historyRow);
           db.insertEventIfMissing(startEvent(agentId, session, task, startedAt));
           db.insertEventIfMissing(messageEvent(agentId, session, 'user_message', turn.task, startedAt));
-          db.insertEventIfMissing(messageEvent(agentId, session, 'assistant_response', turn.result, endedAt));
+          db.insertEventIfMissing(messageEvent(agentId, session, 'assistant_response', resultText, endedAt));
           db.insertEventIfMissing(finishEvent(agentId, session, task, resultSummary, endedAt));
           result.upserted.push(updated);
           continue;
@@ -117,7 +126,7 @@ export function syncOpenCodeHistory(provider: OpenCodeProvider, db: AppDatabase)
 
         db.insertEventIfMissing(startEvent(agentId, session, task, startedAt));
         db.insertEventIfMissing(messageEvent(agentId, session, 'user_message', turn.task, startedAt));
-        db.insertEventIfMissing(messageEvent(agentId, session, 'assistant_response', turn.result, endedAt));
+        db.insertEventIfMissing(messageEvent(agentId, session, 'assistant_response', resultText, endedAt));
         db.insertEventIfMissing(finishEvent(agentId, session, task, resultSummary, endedAt));
         result.upserted.push(inserted);
       }
@@ -153,9 +162,13 @@ function turnSlices(messages: OpenCodeMessage[]): TurnSlice[] {
 
 // 一轮问答完成 = 该轮最后一条消息是已完成的助手消息（time.completed 存在），
 // 结果为该轮所有助手消息文本的拼接
-function completedTurns(messages: OpenCodeMessage[]): CompletedTurn[] {
+function completedTurns(messages: OpenCodeMessage[], busy: boolean): CompletedTurn[] {
   const turns: CompletedTurn[] = [];
-  for (const slice of turnSlices(messages)) {
+  const slices = turnSlices(messages);
+  // v2 一轮含多条助手消息，中间的 tool-calls 消息已带 time.completed；
+  // 会话仍忙时，最后一轮尚未结束，不能记成已完成
+  if (busy) slices.pop();
+  for (const slice of slices) {
     const last = slice.messages[slice.messages.length - 1];
     if (!last || last.role !== 'assistant' || !last.completed) continue;
     turns.push({
