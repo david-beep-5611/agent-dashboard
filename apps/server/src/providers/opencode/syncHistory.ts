@@ -14,6 +14,9 @@ interface CompletedTurn {
   result: string;
   startedAt: number;
   endedAt: number;
+  // 'error' when the closing `idle` message of the turn says it failed (v2 only)
+  status: 'finished' | 'error';
+  error?: string;
 }
 
 interface TurnSlice {
@@ -89,7 +92,8 @@ export function syncOpenCodeHistory(source: OpenCodeHistorySource, db: AppDataba
           legacyHistory = undefined;
           // 重扫时 v2 文本可能缺失：沿用已存的非空结果，避免被空结果覆盖
           const storedResult = turnResult === undefined && existing?.resultSummary?.trim() ? existing.resultSummary : undefined;
-          const resultSummary = storedResult ?? turnResult;
+          // A failed turn with no reply text shows its error text as the result
+        const resultSummary = storedResult ?? turnResult ?? (turn.status === 'error' ? turn.error : undefined);
           const resultText = storedResult ?? turn.result;
           if (!existing && db.hasSyncedProviderHistoryTurn('opencode', session.id, startedAt)) {
             continue;
@@ -102,13 +106,14 @@ export function syncOpenCodeHistory(source: OpenCodeHistorySource, db: AppDataba
             startedAt,
             endedAt,
             durationMs: completionDurationMs(turn.startedAt, turn.endedAt),
-            finalStatus: 'finished' as const,
+            finalStatus: turn.status,
             resultSummary
           };
           if (existing) {
             db.markProviderHistoryTurnSynced('opencode', session.id, startedAt);
             if (existing.startedAt === startedAt && existing.endedAt === endedAt &&
-                existing.task === task && existing.resultSummary === resultSummary) {
+                existing.task === task && existing.resultSummary === resultSummary &&
+              existing.finalStatus === turn.status) {
               continue;
             }
             if (existing.endedAt) db.deleteCompletionEvents(agentId, session.id, existing.endedAt);
@@ -116,7 +121,7 @@ export function syncOpenCodeHistory(source: OpenCodeHistorySource, db: AppDataba
             db.insertEventIfMissing(startEvent(agentId, session, task, startedAt));
             db.insertEventIfMissing(messageEvent(agentId, session, 'user_message', turn.task, startedAt));
             db.insertEventIfMissing(messageEvent(agentId, session, 'assistant_response', resultText, endedAt));
-            db.insertEventIfMissing(finishEvent(agentId, session, task, resultSummary, endedAt));
+            db.insertEventIfMissing(finishEvent(agentId, session, task, resultSummary, endedAt, turn.status));
             result.upserted.push(updated);
             continue;
           }
@@ -128,7 +133,7 @@ export function syncOpenCodeHistory(source: OpenCodeHistorySource, db: AppDataba
           db.insertEventIfMissing(startEvent(agentId, session, task, startedAt));
           db.insertEventIfMissing(messageEvent(agentId, session, 'user_message', turn.task, startedAt));
           db.insertEventIfMissing(messageEvent(agentId, session, 'assistant_response', resultText, endedAt));
-          db.insertEventIfMissing(finishEvent(agentId, session, task, resultSummary, endedAt));
+          db.insertEventIfMissing(finishEvent(agentId, session, task, resultSummary, endedAt, turn.status));
           result.upserted.push(inserted);
         }
       } catch (error) {
@@ -179,7 +184,8 @@ function completedTurns(messages: OpenCodeMessage[], busy: boolean): CompletedTu
       task: slice.user.content.trim(),
       result: assistantText(slice.messages),
       startedAt: slice.user.timestamp,
-      endedAt: last.completed
+      endedAt: last.completed,
+      ...turnOutcome(last)
     });
   }
   return turns;
@@ -200,8 +206,13 @@ function trailingIncompleteTurn(messages: OpenCodeMessage[], session: { time_upd
     task: lastSlice.user.content.trim(),
     result: assistantText(lastSlice.messages),
     startedAt: lastSlice.user.timestamp,
-    endedAt: Math.max(lastMessageTs, session.time_updated)
+    endedAt: Math.max(lastMessageTs, session.time_updated),
+    ...turnOutcome(last ?? lastSlice.user)
   };
+}
+
+function turnOutcome(last: OpenCodeMessage): { status: 'finished' | 'error'; error?: string } {
+  return last.outcome === 'failed' ? { status: 'error', error: last.error } : { status: 'finished' };
 }
 
 function assistantText(messages: OpenCodeMessage[]): string {
@@ -241,9 +252,9 @@ function messageEvent(agentId: string, session: OpenCodeSessionLike, toolName: s
   };
 }
 
-function finishEvent(agentId: string, session: OpenCodeSessionLike, task: string | undefined, result: string | undefined, ts: string): AgentEvent {
+function finishEvent(agentId: string, session: OpenCodeSessionLike, task: string | undefined, result: string | undefined, ts: string, status: 'finished' | 'error'): AgentEvent {
   return {
-    type: 'finished',
+    type: status === 'error' ? 'error' : 'finished',
     agentId,
     provider: 'opencode',
     providerInstanceId: session.id,

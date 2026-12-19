@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { mapV2Message, mapV2Session, openCodeStore } from './opencodeStore.js';
+import { OPENCODE_REDETECT_MS, mapV2Message, mapV2Session, openCodeStore } from './opencodeStore.js';
 import type { V2SessionRow } from './opencodeStore.js';
 
 function rng(seed: number): () => number {
@@ -336,7 +336,7 @@ test('mapV2Session fuzz: derived fields follow the busy rule and normalization f
       time_updated: pick(r, values), time_archived: null, time_busy: pick(r, values), time_idle: pick(r, values),
       idle_outcome: pick(r, [null, 'succeeded', 'failed', 'interrupted', 'other', '', 'Succeeded'])
     };
-    const mapped = mapV2Session(row);
+    const mapped = mapV2Session(row, 150); // far inside the stale-busy window for every fuzz value
     const updated = Math.max(row.time_updated ?? 0, row.time_busy ?? 0, row.time_idle ?? 0);
     assert.equal(mapped.time_updated, updated);
     assert.equal(mapped.activity?.lastActiveAt, updated);
@@ -349,9 +349,9 @@ test('mapV2Session fuzz: derived fields follow the busy rule and normalization f
 test('mapV2Session: time_busy = 0 counts as busy (0 is not null) and a negative time_busy is busy forever', () => {
   const base: V2SessionRow = { id: 's', title: '', directory: '/a', model: '', tokens_input: 0, tokens_output: 0, time_created: 1,
     time_updated: 1, time_archived: null, time_busy: null, time_idle: null, idle_outcome: null };
-  assert.equal(mapV2Session({ ...base, time_busy: 0 }).activity?.busy, true);
-  assert.equal(mapV2Session({ ...base, time_busy: -5, time_idle: null }).activity?.busy, true);
-  assert.equal(mapV2Session({ ...base, time_busy: 5, time_idle: 5 }).activity?.busy, false);
+  assert.equal(mapV2Session({ ...base, time_busy: 0 }, 10).activity?.busy, true);
+  assert.equal(mapV2Session({ ...base, time_busy: -5, time_idle: null }, 10).activity?.busy, true);
+  assert.equal(mapV2Session({ ...base, time_busy: 5, time_idle: 5 }, 10).activity?.busy, false);
 });
 
 test('SQL ordering of sessions uses the same normalization as the mapper (busy-only session sorts by time_busy)', () => {
@@ -385,15 +385,16 @@ test('limit edge values do not throw', () => {
 
 // ================= detection =================
 
-test('FINDING: the store is chosen once; tables created after openCodeStore() are never picked up', { todo: 'store detection is cached for the life of the DB handle until a server restart' }, () => {
-  // FINDING (risk): the provider keeps one store for its lifetime. If the dashboard opens opencode.db before
-  // OpenCode migrates it (fresh install, or upgrade from legacy to v2 while the server runs), the empty/legacy
-  // adapter is used until the server restarts.
+test('tables created after openCodeStore() are picked up after the re-detect interval (was FINDING F4)', () => {
+  // If the dashboard opens opencode.db before OpenCode migrates it (fresh install, or an upgrade from legacy
+  // to v2 while the server runs), detection is repeated until v2 is found.
   const db = new DatabaseSync(':memory:');
-  const store = openCodeStore(db);
+  let clock = 1_000_000;
+  const store = openCodeStore(db, { now: () => clock });
   assert.deepEqual(store.sessions({ includeArchived: false }), []);
   db.exec(V2_SCHEMA);
   db.prepare(`INSERT INTO session_v2 (id, directory, time_created, time_updated) VALUES ('s', '/a', 1, 2)`).run();
+  clock += OPENCODE_REDETECT_MS;
   assert.equal(store.sessions({ includeArchived: false }).length, 1);
 });
 

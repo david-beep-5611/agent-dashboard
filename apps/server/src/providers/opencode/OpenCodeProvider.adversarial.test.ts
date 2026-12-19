@@ -85,19 +85,16 @@ test('a SIGSTOPped (state T) opencode TUI is ignored entirely', async () => {
   assert.deepEqual(agents, []);
 });
 
-test('a stopped host does not keep a busy session without TUI alive; a running host does', async () => {
+test('a busy session with no TUI gets no card, whether or not a host runs; it still counts as live for the sync', async () => {
   seed([{ id: 'ses_host', busy: Date.now() }]);
-  setProcesses([{ pid: 4242, stat: 'T', command: '/home/u/.opencode/bin/opencode serve --service' }]);
-  assert.deepEqual(await new OpenCodeProvider().discover(), []);
-
   setProcesses([{ pid: 4242, command: '/home/u/.opencode/bin/opencode serve --service' }]);
   const provider = new OpenCodeProvider();
-  const agents = await provider.discover();
-  assert.equal(agents.length, 1);
-  assert.equal(agents[0].status, 'running');
-  assert.equal(agents[0].pid, undefined);
-  assert.equal(agents[0].metadata?.host, true);
-  assert.deepEqual([...provider.getLiveSessionIds()], ['ses_host']);
+  assert.deepEqual(await provider.discover(), []);
+  // History sync treats busy sessions as live through `activity.busy`, not through getLiveSessionIds().
+  assert.deepEqual([...provider.getLiveSessionIds()], []);
+
+  setProcesses([]);
+  assert.deepEqual(await new OpenCodeProvider().discover(), []);
 });
 
 test('the opencode service alone produces no card and no placeholder, even with an idle session in its cwd', async () => {
@@ -174,13 +171,18 @@ test('FINDING: one v2 session row with a NULL directory makes discover() reject,
   assert.equal(agents.length, 1);
 });
 
-test('FINDING: one v2 session row with a non-numeric time_updated makes discover() reject when its card is built', async () => {
-  // FINDING (risk): mapV2Session yields NaN, buildSessionCard calls new Date(NaN).toISOString() which throws RangeError.
+test('one v2 session row with a non-numeric time_updated does not make discover() reject (was FINDING F2)', async () => {
+  // mapV2Session used to yield NaN, and buildSessionCard then threw RangeError on new Date(NaN).toISOString().
   seed([{ id: 'ses_nan', busy: Date.now() }, { id: 'ses_fine', busy: Date.now() - 1_000 }]);
   const db = new DatabaseSync(dbFile);
   db.prepare(`UPDATE session_v2 SET time_updated = 'soon', time_busy = 'x' WHERE id = 'ses_nan'`).run();
   db.close();
-  setProcesses([{ pid: 10, command: 'opencode serve' }]);
+  const pidNan = spawnIn(projectDir);
+  const pidFine = spawnIn(projectDir);
+  setProcesses([
+    { pid: pidNan, command: 'opencode -s ses_nan' },
+    { pid: pidFine, command: 'opencode -s ses_fine' }
+  ]);
   const agents = await new OpenCodeProvider().discover();
-  assert.ok(agents.some((a) => a.providerInstanceId === 'ses_fine'));
+  assert.deepEqual(agents.map((a) => a.providerInstanceId).sort(), ['ses_fine', 'ses_nan']);
 });

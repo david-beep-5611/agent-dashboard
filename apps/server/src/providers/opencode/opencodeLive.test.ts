@@ -29,23 +29,18 @@ const idle = session('ses_idle', '/p', 10_000, { busy: false, outcome: 'succeede
 
 describe('sessionLiveStatus', () => {
   it('legacy session: running with a TUI, no card without', () => {
-    assert.equal(sessionLiveStatus(legacy, true, false), 'running');
-    assert.equal(sessionLiveStatus(legacy, true, true), 'running');
-    assert.equal(sessionLiveStatus(legacy, false, true), undefined);
-    assert.equal(sessionLiveStatus(legacy, false, false), undefined);
+    assert.equal(sessionLiveStatus(legacy, true), 'running');
+    assert.equal(sessionLiveStatus(legacy, false), undefined);
   });
 
-  it('busy session: running with a TUI; without a TUI only while a host is alive', () => {
-    assert.equal(sessionLiveStatus(busy, true, false), 'running');
-    assert.equal(sessionLiveStatus(busy, false, true), 'running');
-    assert.equal(sessionLiveStatus(busy, false, false), undefined);
+  it('busy session: running with a TUI, never a card without', () => {
+    assert.equal(sessionLiveStatus(busy, true), 'running');
+    assert.equal(sessionLiveStatus(busy, false), undefined);
   });
 
   it('idle session: waiting_input with a TUI, never a card without', () => {
-    assert.equal(sessionLiveStatus(idle, true, false), 'waiting_input');
-    assert.equal(sessionLiveStatus(idle, true, true), 'waiting_input');
-    assert.equal(sessionLiveStatus(idle, false, false), undefined);
-    assert.equal(sessionLiveStatus(idle, false, true), undefined);
+    assert.equal(sessionLiveStatus(idle, true), 'waiting_input');
+    assert.equal(sessionLiveStatus(idle, false), undefined);
   });
 });
 
@@ -55,7 +50,6 @@ describe('planLiveCards', () => {
     const newer = session('ses_newer', '/p', 9_000, { busy: false, lastActiveAt: 9_000 });
     const cards = planLiveCards({
       tuis: [tui(1, '/p', 1_000, 'opencode -s ses_older')],
-      hostAlive: false,
       sessions: [newer, older]
     });
     assert.equal(cards.length, 1);
@@ -70,7 +64,6 @@ describe('planLiveCards', () => {
     const s = session('ses_a', '/p', 9_000, { busy: false, lastActiveAt: 9_000 });
     const cards = planLiveCards({
       tuis: [tui(1, '/p', 1_000, 'opencode -s ses_missing')],
-      hostAlive: false,
       sessions: [s]
     });
     assert.equal(cards.length, 1);
@@ -84,7 +77,6 @@ describe('planLiveCards', () => {
     const s2 = session('ses_2', '/p', 8_000);
     const cards = planLiveCards({
       tuis: [tui(10, '/p', 1_000), tui(20, '/p', 2_000)],
-      hostAlive: false,
       sessions: [s1, s2]
     });
     const byPid = new Map(cards.map((c) => [c.kind === 'session' ? c.pid : c.pid, c]));
@@ -99,14 +91,12 @@ describe('planLiveCards', () => {
     const s = session('ses_old', '/p', 10_000);
     const late = planLiveCards({
       tuis: [tui(1, '/p', 10_000 + OPENCODE_SESSION_START_GRACE_MS + 1)],
-      hostAlive: false,
       sessions: [s]
     });
     assert.deepEqual(late, [{ kind: 'placeholder', pid: 1, cwd: '/p', status: 'waiting_input' }]);
 
     const within = planLiveCards({
       tuis: [tui(1, '/p', 10_000 + OPENCODE_SESSION_START_GRACE_MS)],
-      hostAlive: false,
       sessions: [s]
     });
     assert.equal(within.length, 1);
@@ -115,33 +105,33 @@ describe('planLiveCards', () => {
   });
 
   it('a TUI without a start time binds the newest session', () => {
-    const cards = planLiveCards({ tuis: [tui(1, '/p')], hostAlive: false, sessions: [session('ses_x', '/p', 1)] });
+    const cards = planLiveCards({ tuis: [tui(1, '/p')], sessions: [session('ses_x', '/p', 1)] });
     assert.ok(cards[0].kind === 'session');
     assert.equal(cards[0].session.id, 'ses_x');
   });
 
   it('normalizes trailing slashes and backslashes in directories', () => {
-    const trailing = planLiveCards({ tuis: [tui(1, '/p/q')], hostAlive: false, sessions: [session('ses_t', '/p/q/', 1)] });
+    const trailing = planLiveCards({ tuis: [tui(1, '/p/q')], sessions: [session('ses_t', '/p/q/', 1)] });
     assert.ok(trailing[0].kind === 'session');
     assert.equal(trailing[0].session.id, 'ses_t');
 
-    const backslash = planLiveCards({ tuis: [tui(1, '/p/q')], hostAlive: false, sessions: [session('ses_b', '\\p\\q\\', 1)] });
+    const backslash = planLiveCards({ tuis: [tui(1, '/p/q')], sessions: [session('ses_b', '\\p\\q\\', 1)] });
     assert.ok(backslash[0].kind === 'session');
     assert.equal(backslash[0].session.id, 'ses_b');
   });
 
   it('a TUI with no cwd and no -s gets no card', () => {
-    const cards = planLiveCards({ tuis: [tui(1, undefined)], hostAlive: true, sessions: [session('ses_x', '/p', 1)] });
+    const cards = planLiveCards({ tuis: [tui(1, undefined)], sessions: [session('ses_x', '/p', 1)] });
     assert.deepEqual(cards, []);
   });
 
   it('placeholder uses the raw cwd and is waiting_input', () => {
-    const cards = planLiveCards({ tuis: [tui(7, '/fresh/dir/')], hostAlive: true, sessions: [] });
+    const cards = planLiveCards({ tuis: [tui(7, '/fresh/dir/')], sessions: [] });
     assert.deepEqual(cards, [{ kind: 'placeholder', pid: 7, cwd: '/fresh/dir/', status: 'waiting_input' }]);
   });
 
-  it('a session bound to a TUI never also appears as a host card; busy bound session has pid', () => {
-    const cards = planLiveCards({ tuis: [tui(3, '/p', 1_000)], hostAlive: true, sessions: [busy] });
+  it('a busy session bound to a TUI has its pid and is running', () => {
+    const cards = planLiveCards({ tuis: [tui(3, '/p', 1_000)], sessions: [busy] });
     assert.equal(cards.length, 1);
     assert.ok(cards[0].kind === 'session');
     assert.equal(cards[0].session.id, 'ses_busy');
@@ -149,30 +139,22 @@ describe('planLiveCards', () => {
     assert.equal(cards[0].status, 'running');
   });
 
-  it('host cards have pid undefined and only exist when a host is alive', () => {
+  it('sessions without a TUI never get a card, busy or not', () => {
     const other = session('ses_other', '/elsewhere', 1, { busy: true, lastActiveAt: 1 });
-    const withHost = planLiveCards({ tuis: [], hostAlive: true, sessions: [other, idle, legacy] });
-    assert.equal(withHost.length, 1);
-    assert.ok(withHost[0].kind === 'session');
-    assert.equal(withHost[0].session.id, 'ses_other');
-    assert.equal(withHost[0].pid, undefined);
-    assert.equal(withHost[0].status, 'running');
-
-    assert.deepEqual(planLiveCards({ tuis: [], hostAlive: false, sessions: [other] }), []);
+    assert.deepEqual(planLiveCards({ tuis: [], sessions: [other, idle, legacy] }), []);
   });
 
-  it('orders explicit-bound cards first, then cwd groups, then host cards', () => {
+  it('orders explicit-bound cards first, then cwd groups', () => {
     const explicit = session('ses_exp', '/a', 1, { busy: false, lastActiveAt: 1 });
     const cwdSession = session('ses_cwd', '/b', 1, { busy: false, lastActiveAt: 1 });
-    const hosted = session('ses_host', '/c', 1, { busy: true, lastActiveAt: 1 });
+    const hosted = session('ses_host', '/c', 1, { busy: true, lastActiveAt: 1 }); // no TUI: no card
     const cards = planLiveCards({
       tuis: [tui(1, '/b'), tui(2, '/z'), tui(3, '/a', undefined, 'opencode -s ses_exp')],
-      hostAlive: true,
       sessions: [hosted, cwdSession, explicit]
     });
     assert.deepEqual(
       cards.map((c) => (c.kind === 'session' ? c.session.id : `proc_${c.pid}`)),
-      ['ses_exp', 'ses_cwd', 'proc_2', 'ses_host']
+      ['ses_exp', 'ses_cwd', 'proc_2']
     );
   });
 
@@ -181,7 +163,7 @@ describe('planLiveCards', () => {
     const tuis = [tui(10, '/p', 1_000), tui(20, '/p', 2_000)];
     const sessionsBefore = structuredClone(sessions);
     const tuisBefore = structuredClone(tuis);
-    planLiveCards({ tuis, hostAlive: true, sessions });
+    planLiveCards({ tuis, sessions });
     assert.deepEqual(sessions, sessionsBefore);
     assert.deepEqual(tuis, tuisBefore);
   });

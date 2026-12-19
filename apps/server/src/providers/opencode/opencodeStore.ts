@@ -20,6 +20,9 @@ export interface OpenCodeMessage {
   timestamp: number;
   // 助手消息的 time.completed；未完成（仍在生成或被打断）时为空
   completed?: number;
+  // v2 only: the outcome of the `idle` message that closed this message's turn, and its error text.
+  outcome?: 'succeeded' | 'failed' | 'interrupted';
+  error?: string;
 }
 
 export interface OpenCodeStore {
@@ -27,8 +30,34 @@ export interface OpenCodeStore {
   messages(sessionId: string): OpenCodeMessage[];
 }
 
-export function openCodeStore(db: DatabaseSync): OpenCodeStore {
-  return detectStore(db);
+export interface OpenCodeStoreOptions {
+  now?: () => number;
+}
+
+// While the store is not v2 (OpenCode may not have migrated yet), detection is repeated at most this often.
+export const OPENCODE_REDETECT_MS = 60_000;
+
+export function openCodeStore(db: DatabaseSync, options: OpenCodeStoreOptions = {}): OpenCodeStore {
+  const now = options.now ?? Date.now;
+  let detected = detectStore(db, now);
+  let detectedAt = now();
+
+  // Once v2 is found it is kept for good; before that, look again after OPENCODE_REDETECT_MS.
+  const current = (): OpenCodeStore => {
+    if (detected.kind !== 'v2') {
+      const at = now();
+      if (at - detectedAt >= OPENCODE_REDETECT_MS) {
+        detected = detectStore(db, now);
+        detectedAt = at;
+      }
+    }
+    return detected.store;
+  };
+
+  return {
+    sessions: (opts) => current().sessions(opts),
+    messages: (sessionId) => current().messages(sessionId)
+  };
 }
 
 export function parseJson(value: string): Record<string, unknown> {
@@ -46,16 +75,16 @@ const emptyStore: OpenCodeStore = {
 };
 
 // Detect which set of tables is present. v2 wins over legacy when both exist.
-function detectStore(db: DatabaseSync): OpenCodeStore {
+function detectStore(db: DatabaseSync, now: () => number): { store: OpenCodeStore; kind: 'v2' | 'legacy' | 'empty' } {
   try {
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all() as Array<{ name: string }>;
     const names = new Set(tables.map((table) => table.name));
-    if (names.has('session_v2') && names.has('session_message')) return v2Store(db, names.has('session_part'));
-    if (names.has('session')) return legacyStore(db);
+    if (names.has('session_v2') && names.has('session_message')) return { store: v2Store(db, names.has('session_part'), now), kind: 'v2' };
+    if (names.has('session')) return { store: legacyStore(db), kind: 'legacy' };
   } catch {
     // Detection failed: fall back to an empty store.
   }
-  return emptyStore;
+  return { store: emptyStore, kind: 'empty' };
 }
 
 function legacyStore(db: DatabaseSync): OpenCodeStore {
@@ -160,6 +189,7 @@ export interface V2SessionRow {
   time_busy: number | null;
   time_idle: number | null;
   idle_outcome: string | null;
+  last_message_at?: number | null;
 }
 
 export interface V2MessageRow {
@@ -167,6 +197,8 @@ export interface V2MessageRow {
   time_created: number;
   data: string;
 }
+
+export const OPENCODE_STALE_BUSY_MS = 30 * 60_000;
 
 const KNOWN_OUTCOMES = ['succeeded', 'failed', 'interrupted'] as const;
 
@@ -178,12 +210,15 @@ function finiteOrUndefined(value: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-export function mapV2Session(row: V2SessionRow): OpenCodeSession {
+export function mapV2Session(row: V2SessionRow, now: number = Date.now()): OpenCodeSession {
   const timeBusy = finiteOrUndefined(row.time_busy);
   const timeIdle = finiteOrUndefined(row.time_idle);
   const timeArchived = finiteOrUndefined(row.time_archived);
+  const lastMessageAt = finiteOrUndefined(row.last_message_at);
   const updated = Math.max(finiteOrUndefined(row.time_updated) ?? 0, timeBusy ?? 0, timeIdle ?? 0);
-  const busy = timeBusy !== undefined && (timeIdle === undefined || timeIdle < timeBusy);
+  const rawBusy = timeBusy !== undefined && (timeIdle === undefined || timeIdle < timeBusy);
+  // A crashed service leaves the busy flag set, so a busy session with no recent sign of life is idle.
+  const busy = rawBusy && now - Math.max(timeBusy, lastMessageAt ?? 0) < OPENCODE_STALE_BUSY_MS;
   const outcome = KNOWN_OUTCOMES.find((known) => known === row.idle_outcome);
   return {
     id: row.id,
@@ -197,6 +232,20 @@ export function mapV2Session(row: V2SessionRow): OpenCodeSession {
     model: row.model ?? '',
     activity: { busy, outcome, lastActiveAt: updated }
   };
+}
+
+const MAX_ERROR_CHARS = 500;
+
+// An `idle` message closes a turn: `{ outcome, time, error? }`. It is not returned as a message (it would hide
+// the completion of the turn), but its outcome is attached to the message before it.
+export function mapV2Idle(row: V2MessageRow): { outcome: NonNullable<OpenCodeMessage['outcome']>; error?: string } | undefined {
+  if (row.type !== 'idle') return undefined;
+  const data = parseJson(row.data);
+  const outcome = KNOWN_OUTCOMES.find((known) => known === data.outcome);
+  if (!outcome) return undefined;
+  const raw = data.error && typeof data.error === 'object' ? (data.error as { message?: unknown }).message : data.error;
+  const error = typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, MAX_ERROR_CHARS) : undefined;
+  return { outcome, error };
 }
 
 // Only user and assistant messages are kept. Other types (idle, system, synthetic, ...)
@@ -254,14 +303,15 @@ function loadV2PartTexts(db: DatabaseSync, sessionId: string): Map<string, strin
   return result;
 }
 
-function v2Store(db: DatabaseSync, hasParts: boolean): OpenCodeStore {
+function v2Store(db: DatabaseSync, hasParts: boolean, now: () => number): OpenCodeStore {
   return {
     sessions(opts) {
       try {
         const normalized = 'MAX(COALESCE(time_updated, 0), COALESCE(time_busy, 0), COALESCE(time_idle, 0))';
         const sql = `
           SELECT id, title, directory, model, tokens_input, tokens_output, time_created,
-                 time_updated, time_archived, time_busy, time_idle, idle_outcome
+                 time_updated, time_archived, time_busy, time_idle, idle_outcome,
+                 (SELECT MAX(time_created) FROM session_message m WHERE m.session_id = session_v2.id) AS last_message_at
           FROM session_v2
           WHERE parent_id IS NULL
           ${opts.includeArchived ? '' : 'AND time_archived IS NULL'}
@@ -269,7 +319,8 @@ function v2Store(db: DatabaseSync, hasParts: boolean): OpenCodeStore {
           ${opts.limit === undefined ? '' : 'LIMIT ?'}
         `;
         const rows = (opts.limit === undefined ? db.prepare(sql).all() : db.prepare(sql).all(opts.limit)) as unknown as V2SessionRow[];
-        return rows.map(mapV2Session);
+        const at = now();
+        return rows.map((row) => mapV2Session(row, at));
       } catch (error) {
         console.error('Failed to get OpenCode sessions:', error);
         return [];
@@ -287,6 +338,15 @@ function v2Store(db: DatabaseSync, hasParts: boolean): OpenCodeStore {
         const partTexts = hasParts ? loadV2PartTexts(db, sessionId) : new Map<string, string[]>();
         const messages: OpenCodeMessage[] = [];
         for (const row of rows) {
+          const idle = mapV2Idle(row);
+          if (idle) {
+            const last = messages[messages.length - 1];
+            if (last) {
+              last.outcome = idle.outcome;
+              last.error = idle.error;
+            }
+            continue;
+          }
           const message = mapV2Message(row, partTexts.get(row.id) ?? []);
           if (message) messages.push(message);
         }

@@ -11,7 +11,7 @@ export interface TuiProcess {
 export type LiveStatus = 'running' | 'waiting_input';
 
 export type LiveCard =
-  | { kind: 'session'; session: OpenCodeSession; pid?: number; status: LiveStatus }
+  | { kind: 'session'; session: OpenCodeSession; pid: number; status: LiveStatus }
   | { kind: 'placeholder'; pid: number; cwd: string; status: LiveStatus };
 
 // 进程启动后与当前进程匹配的会话，其最后活动时间允许的容差。
@@ -19,18 +19,15 @@ export type LiveCard =
 export const OPENCODE_SESSION_START_GRACE_MS = 5_000;
 
 // The status policy: the only place that decides whether a session has a card and which status it shows.
-export function sessionLiveStatus(session: OpenCodeSession, hasTui: boolean, hostAlive: boolean): LiveStatus | undefined {
-  if (!session.activity) return hasTui ? 'running' : undefined;
-  if (session.activity.busy) {
-    if (hasTui) return 'running';
-    // Default chosen for plan open question 1 (busy session with no TUI); may change.
-    return hostAlive ? 'running' : undefined;
-  }
-  return hasTui ? 'waiting_input' : undefined;
+// A session without a TUI (`opencode run`, web, ...) never gets a card; it only reaches history.
+export function sessionLiveStatus(session: OpenCodeSession, hasTui: boolean): LiveStatus | undefined {
+  if (!hasTui) return undefined;
+  if (!session.activity) return 'running';
+  return session.activity.busy ? 'running' : 'waiting_input';
 }
 
-export function planLiveCards(input: { tuis: TuiProcess[]; hostAlive: boolean; sessions: OpenCodeSession[] }): LiveCard[] {
-  const { tuis, hostAlive, sessions } = input;
+export function planLiveCards(input: { tuis: TuiProcess[]; sessions: OpenCodeSession[] }): LiveCard[] {
+  const { tuis, sessions } = input;
   const bound: Array<{ kind: 'bound'; session: OpenCodeSession; pid: number } | { kind: 'placeholder'; pid: number; cwd: string }> = [];
   const assignedSessions = new Set<string>();
   const explicitlyAssignedPids = new Set<number>();
@@ -75,19 +72,11 @@ export function planLiveCards(input: { tuis: TuiProcess[]; hostAlive: boolean; s
     }
   }
 
-  const cards: LiveCard[] = bound.map((item): LiveCard =>
+  return bound.map((item): LiveCard =>
     item.kind === 'bound'
-      ? { kind: 'session', session: item.session, pid: item.pid, status: sessionLiveStatus(item.session, true, hostAlive)! }
+      ? { kind: 'session', session: item.session, pid: item.pid, status: sessionLiveStatus(item.session, true)! }
       : { kind: 'placeholder', pid: item.pid, cwd: item.cwd, status: 'waiting_input' }
   );
-
-  for (const session of sessions) {
-    if (assignedSessions.has(session.id)) continue;
-    const status = sessionLiveStatus(session, false, hostAlive);
-    if (status) cards.push({ kind: 'session', session, pid: undefined, status });
-  }
-
-  return cards;
 }
 
 // 会话对某进程来说「活跃」：其最后活动时间不早于进程启动（允许少量容差）。

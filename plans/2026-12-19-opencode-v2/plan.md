@@ -256,6 +256,7 @@ Order and parallelism: step 0 comes first. Steps 1 and 2 are independent and can
 
 ## Open questions
 1. **Busy session with no TUI** (`opencode run --attach`, web, adversary runs): the default is to show it as `running` while an OpenCode host process is alive. Does the user want this, or "no card, history only"? The change is one branch in `opencodeLive.ts` plus its test.
+   - Resolved 2026-12-19: no card, history only (task 8, part C).
 2. **Failed turns:** `idle_outcome = 'failed'` with a TUI gives `waiting_input`, with `metadata.idleOutcome`, and history records the turn as `finished`. Should a failed turn be `error` instead, on the card and/or in history?
 3. **`synthetic` messages:** if step 0 P4 shows they carry user-visible prompts (for example auto-continue), should they start a turn? The default is no.
 4. **Legacy fallback:** it is kept only when the v2 tables are missing. Is that enough, or should the one legacy session also be read on machines that have both?

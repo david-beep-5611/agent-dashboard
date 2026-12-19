@@ -36,7 +36,7 @@ function deepFreeze<T>(value: T): T {
 }
 
 const DIRS = ['/a', '/a/b', '/a/b/', '/c', 'C:\\w', 'C:/w', '/'];
-interface Scenario { tuis: TuiProcess[]; hostAlive: boolean; sessions: OpenCodeSession[] }
+interface Scenario { tuis: TuiProcess[]; sessions: OpenCodeSession[] }
 
 function randomScenario(r: () => number, opts: { activity: 'none' | 'mixed'; explicit: boolean }): Scenario {
   const sessions: OpenCodeSession[] = [];
@@ -55,7 +55,7 @@ function randomScenario(r: () => number, opts: { activity: 'none' | 'mixed'; exp
     if (opts.explicit && r() < 0.4) command = `opencode -s ses_${int(r, 10)}`;
     tuis.push({ pid: 100 + i, startedAt: r() < 0.15 ? undefined : 1_000 + int(r, 20) * 1_000, cwd: r() < 0.15 ? undefined : pick(r, DIRS), command });
   }
-  return { tuis, hostAlive: r() < 0.5, sessions };
+  return { tuis, sessions };
 }
 
 const sessionCards = (cards: LiveCard[]) => cards.filter((c): c is Extract<LiveCard, { kind: 'session' }> => c.kind === 'session');
@@ -90,20 +90,13 @@ test('fuzz: planner invariants hold on random session and TUI sets', () => {
         assert.equal(card.status, 'waiting_input');
         continue;
       }
-      assert.equal(card.status, sessionLiveStatus(card.session, card.pid !== undefined, scenario.hostAlive), label);
-      if (card.pid === undefined) {
-        assert.ok(scenario.hostAlive, `host card without host ${label}`);
-        assert.equal(card.session.activity?.busy, true, `host card for non-busy session ${label}`);
-      }
+      assert.equal(card.status, sessionLiveStatus(card.session, true), label);
+      assert.ok(Number.isInteger(card.pid), `session card without a TUI pid ${label}`);
     }
 
-    // Every busy session with no TUI is shown iff a host is alive.
-    const boundIds = new Set(ids.filter((_, i) => sessionCards(cards)[i].pid !== undefined));
-    for (const s of scenario.sessions) {
-      if (boundIds.has(s.id)) continue;
-      const shown = ids.includes(s.id);
-      assert.equal(shown, scenario.hostAlive && s.activity?.busy === true, `host card rule ${s.id} ${label}`);
-    }
+    // A session without a TUI never has a card, busy or not.
+    const bound = new Set(sessionCards(cards).map((c) => c.session.id));
+    assert.equal(bound.size, ids.length, label);
   }
 });
 
@@ -191,7 +184,6 @@ test('two TUIs naming the same session: the first keeps it, the second falls bac
       { pid: 1, cwd: '/a', startedAt: 1_000, command: 'opencode -s ses_x' },
       { pid: 2, cwd: '/a', startedAt: 1_000, command: 'opencode -s ses_x' }
     ],
-    hostAlive: false,
     sessions: [s]
   });
   assert.deepEqual(newBinding(cards), [{ pid: 1, session: 'ses_x' }, { pid: 2, session: null }]);
@@ -201,10 +193,10 @@ test('two TUIs naming the same session: the first keeps it, the second falls bac
 
 test('grace window: session exactly GRACE before the process start still binds, one ms earlier does not', () => {
   const start = 100_000;
-  const exact = planLiveCards({ tuis: [{ pid: 1, cwd: '/a', startedAt: start, command: 'opencode' }], hostAlive: false,
+  const exact = planLiveCards({ tuis: [{ pid: 1, cwd: '/a', startedAt: start, command: 'opencode' }],
     sessions: [session('s', '/a', start - OPENCODE_SESSION_START_GRACE_MS)] });
   assert.equal(exact[0].kind, 'session');
-  const early = planLiveCards({ tuis: [{ pid: 1, cwd: '/a', startedAt: start, command: 'opencode' }], hostAlive: false,
+  const early = planLiveCards({ tuis: [{ pid: 1, cwd: '/a', startedAt: start, command: 'opencode' }],
     sessions: [session('s', '/a', start - OPENCODE_SESSION_START_GRACE_MS - 1)] });
   assert.equal(early[0].kind, 'placeholder');
 });
@@ -212,7 +204,7 @@ test('grace window: session exactly GRACE before the process start still binds, 
 // ---- path normalization: surprising matches ----
 
 const matches = (cwd: string, dir: string): boolean =>
-  planLiveCards({ tuis: [{ pid: 1, cwd, startedAt: 1_000, command: 'opencode' }], hostAlive: false, sessions: [session('s', dir, 5_000)] })[0].kind === 'session';
+  planLiveCards({ tuis: [{ pid: 1, cwd, startedAt: 1_000, command: 'opencode' }], sessions: [session('s', dir, 5_000)] })[0].kind === 'session';
 
 test('path normalization: trailing slashes and backslash separators match', () => {
   assert.ok(matches('/a/b', '/a/b/'));
@@ -246,7 +238,6 @@ test('FINDING: a session row with a NULL directory crashes the whole planner whe
   const good = session('ses_good', '/a', 5_000);
   assert.doesNotThrow(() => planLiveCards({
     tuis: [{ pid: 1, cwd: '/a', startedAt: 1_000, command: 'opencode' }],
-    hostAlive: false,
     sessions: [bad, good]
   }));
 });
@@ -261,13 +252,13 @@ test('FINDING: end to end, a v2 row with NULL directory reaches the planner and 
   `);
   const sessions = openCodeStore(db).sessions({ includeArchived: false });
   assert.equal(sessions.length, 1);
-  assert.doesNotThrow(() => planLiveCards({ tuis: [{ pid: 1, cwd: '/a', startedAt: 1, command: 'opencode' }], hostAlive: false, sessions }));
+  assert.doesNotThrow(() => planLiveCards({ tuis: [{ pid: 1, cwd: '/a', startedAt: 1, command: 'opencode' }], sessions }));
 });
 
 test('a run/host session in the same cwd as an idle TUI with no session row steals the TUI binding (documented design risk)', () => {
   // The placeholder TUI at the prompt has no row yet; an `opencode run` session started after it in the
   // same directory is the newest session there and gets bound to the TUI (card becomes running with the TUI pid).
   const hostRun = session('ses_run', '/a', 10_000, { busy: true, lastActiveAt: 10_000 });
-  const cards = planLiveCards({ tuis: [{ pid: 1, cwd: '/a', startedAt: 5_000, command: 'opencode' }], hostAlive: true, sessions: [hostRun] });
+  const cards = planLiveCards({ tuis: [{ pid: 1, cwd: '/a', startedAt: 5_000, command: 'opencode' }], sessions: [hostRun] });
   assert.deepEqual(newBinding(cards), [{ pid: 1, session: 'ses_run' }]);
 });
