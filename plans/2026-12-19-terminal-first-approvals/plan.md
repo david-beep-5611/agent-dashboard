@@ -343,6 +343,11 @@ Each step follows AGENTS.md Workflow B.
      - `grep -c "BLOCKED:" AGENTS.md CLAUDE.md` gives the same counts as on `feat/terminal-first-approvals` before the step.
      - Then the full check.
 
+6b. **Live harness follow-ups (added 2026-12-19 after the first two live runs).**
+   - 05b: failure diagnostics for the live scenarios (the terminal screen in the error). Done.
+   - 05b2: the trust dialog of the scratch project defaults to "No, exit" and the terminal text has no spaces. Select "Yes" and match patterns without whitespace (task `05b2-live-trust-prompt.md`).
+7. **Adversarial fixes (added 2026-12-19, Workflow C.2).** Fix F1 (incremental transcript parsing), F2 (card after a terminal answer), F3 (stale rejection guard by timestamp) and F4 (regular files only), and kill the surviving mutants that matter (task `07-adversarial-fixes.md`, report `adversary-report.md`).
+
 After step 6, run Workflow C (adversary). The PR body should:
 - tell the user to re-run `npm run hooks:install` to get `SubagentStop`;
 - say that the plan closes #4 and #1 part 2;

@@ -10,6 +10,8 @@ Updated: 2026-12-19 by planner
 - [x] 4. Card UI: subagent labels and stale clicks
 - [~] 5. E2 live harness and acceptance (probe first; live run only after the user's go)
 - [x] 6. Instruction cleanup (Q11)
+- [~] 5b. Live harness follow-ups (05b diagnostics done, 05b2 trust dialog in progress)
+- [~] 7. Adversarial fixes (F1 to F4, surviving mutants)
 
 Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes)
 
@@ -52,3 +54,5 @@ Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes
 - 2026-12-19: Step 3a done. Unit 344 pass (347 tests, 3 todo), system 22/22 (5 new), e2e 16/16. Reviewer: approve. Extra system case: an unknown `?by=` value is recorded as `dashboard`. The migration test lives in `StateStore.outcomes.test.ts` (old-schema table built before the import).
 - 2026-12-19: Observation: two e2e runs, each right after a build and while other worktrees ran their own Vite and Firefox, failed the older card-UI cases (6 of 16). Reruns with nothing else running were clean (16/16, three times). The likely cause is the Vite dependency cache in the shared `node_modules` when stacks run in parallel. Not fixed (out of scope); run e2e one at a time.
 - 2026-12-19: Step 3c done. Unit 378 pass (381 tests, 3 todo), system 22/22, e2e 23/23 (7 new E1 cases: rules 1 to 4, terminal is master, the 1b turn bound). `terminalAnswers` unit 16 and `StateStore.terminalAnswers` 18. Reviewer: approve. Deviation: after a terminal resolution, if the card is still `waiting_approval` with nothing pending, `applyEvent` sets it to `idle` (a `Notification` or `SessionEnd` reduces to a heartbeat that would keep it waiting, and the router's `agent` frame would show it again). Left open: the Grok/Codex-untouched unit test cannot catch a removed provider guard (different agent ids); after a main `Stop`, still-pending subagent rows keep `pending` until `SubagentStop`/`SessionEnd`/expiry (README does not list `SubagentStop`).
+- 2026-12-19: Adversarial pass done (`adversary-report.md`): 38 tests, 66 mutants (48 killed, 18 survive). Findings F1 (transcript re-parse blocks the event loop, 240 ms per event on 41 MB; major), F2 (card `idle` while the main turn runs), F3 (a stale identical rejection can resolve a new request), F4 (a FIFO as `transcript_path` hangs the server). Step 7 fixes them. `test:e2e` and `test:live` were not run by the adversary.
+- 2026-12-19: Live acceptance, run 1 (user's go): all 4 scenarios failed with no hook frames; cleanup was complete (nothing left in `~/.claude/projects`, `~/.claude.json` or `/tmp`). Step 05b added the screen to the error text. Run 2 (the user's second go): the same, and the screen showed the cause: Claude's trust dialog for the scratch folder (it configures hooks) defaults to "No, exit", and the harness pressed ENTER; the terminal text also has no spaces, so spaced patterns would not match. Step 05b2 fixes both. A third run needs the user's go again.
