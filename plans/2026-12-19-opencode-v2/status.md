@@ -3,7 +3,7 @@
 Updated: 2026-12-19 by orchestrator
 
 - [x] 0. Host probe (orchestrator, read-only)
-- [~] 1. Command classification
+- [x] 1. Command classification
 - [~] 2. Store seam with the legacy adapter (behaviour-preserving)
 - [ ] 3. v2 adapter
 - [ ] 4. Live-card planner and status policy B
@@ -29,3 +29,4 @@ Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes
   - P8: `opencode --help` (2.6.1) subcommands: upgrade/update, uninstall, acp, api, debug, auth, mcp, plugin, models, stats, mini, run, session, service, reload, machine, pair, serve. There is no `attach` or `web` in 2.6.1. Interactive: no subcommand, a positional `<directory>`, and `mini`. Root flags that take a value: `-s/--session`, `-p/--prompt`, `--server`, `--log-level`, `--completions`. Live processes with no TUI open: `~/.opencode/bin/opencode serve --service` (cwd `$HOME`) and its child `~/.cache/opencode/bin/opencode-pty/<ver>/opencode-pty daemon ...` (cwd `$HOME`).
   - P9 (inferred from help, live check deferred to step 7): `opencode run [flags] <message>` uses the background service unless `--standalone` or `--server` is given.
   - Step 1 classification derived from P8: `tui` = no subcommand, positional directory, `mini`, `attach` (older versions); `host` = `serve`, `run`, `acp`, `web` (older versions); `ignore` = every other listed subcommand, `--help/-h/--version/-v/--completions` invocations, `opencode-pty`, and the existing exclusions.
+- 2026-12-19: Step 1 built by agent-dashboard-20261219-01 (25 steps, $0.08); gate and Test-AppliedPatch passed. Host: opencodeProcess.test.ts 6/6, typecheck pass. Deviation kept on purpose: the builder changed `sessionIdFromCommand` from `\b(?:-s|--session)` to `(?:^|\s)(?:-s|--session)`. The old regex never matched (`\b` cannot sit between a space and `-`), so explicit `-s` binding was dead code before; it works now. Note for the orchestrator: `Test-AppliedPatch` counts the `node_modules` symlink as untracked, so remove the link for the check and restore it after.

@@ -6,6 +6,7 @@ import type { AgentEvent, AgentInstance, AgentStatus } from '@agent-monitor/shar
 import type { AgentProvider } from '../AgentProvider.js';
 import { listProcesses, type ProcessRow } from '../../util/ps.js';
 import { stableId } from '../../util/ids.js';
+import { classifyOpencodeCommand, sessionIdFromCommand } from './opencodeProcess.js';
 
 interface OpenCodeSession {
   id: string;
@@ -62,7 +63,7 @@ export class OpenCodeProvider implements AgentProvider {
   async discover(): Promise<AgentInstance[]> {
     const now = new Date().toISOString();
     const processRows = await listProcesses();
-    const opencodeRows = processRows.filter((row) => isOpencodeCliProcess(row.command) && !isStoppedProcess(row));
+    const opencodeRows = processRows.filter((row) => classifyOpencodeCommand(row.command) === 'tui' && !isStoppedProcess(row));
     const db = this.getDatabase();
     const sessions = db ? this.loadSessions(db, 100, false) : [];
     const seen = new Set<string>();
@@ -294,19 +295,8 @@ function latestUserMessageText(messages: Array<{ role: string; content: string }
   return undefined;
 }
 
-function isOpencodeCliProcess(command: string): boolean {
-  if (/agent-monitor|agent-hook-forwarder|rg\s+.*opencode|ps\s+-eo|which\s+opencode/i.test(command)) return false;
-  if (/^\S*\/bin\/opencode(\s|$)/.test(command)) return true;
-  return /^opencode(\s|$)/.test(command);
-}
-
 function isStoppedProcess(row: ProcessRow): boolean {
   return typeof row.stat === 'string' && row.stat.startsWith('T');
-}
-
-function sessionIdFromCommand(command: string): string | undefined {
-  const match = command.match(/\b(?:-s|--session)\s+(ses_[A-Za-z0-9]+)\b/i);
-  return match ? match[1] : undefined;
 }
 
 // 会话对某进程来说「活跃」：其最后活动时间不早于进程启动（允许少量容差）。
