@@ -80,7 +80,6 @@ One plan is built at a time on branch `feat/<topic>`, checked out in the main ch
 
 1. Run `git status --porcelain`. Done when it lists nothing but the new plan folder. Otherwise stop and ask the user.
 2. Run `git switch -c feat/<topic> main`, then `git add plans/<plan> && git commit -m "docs(plans): <topic> plan"`.
-3. Run `ss -ltn 'sport = :8787'`. If it shows a listener, ask the user to stop the running dashboard: its hook forwarder can interrupt agent tool calls. Done when no listener shows.
 
 ### B. Each step NN
 
