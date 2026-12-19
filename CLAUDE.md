@@ -3,7 +3,8 @@
 ## Claude Code notes
 
 - Subagents are in `.claude/agents/`. Skills are links in `.claude/skills/`, installed from ai-library and gitignored.
-- These rules override the agent templates where they differ. In particular, only the orchestrator edits `status.md` and `plans/`, even though the `builder` template says otherwise.
+- Only the orchestrator edits `status.md` and `plans/`.
+- Code is built by local Sonnet `builder` subagents in worktrees, not by msb-wiz sandboxes. The msb-wiz rules in `.claude/settings.json` stay for later use.
 
 ## Roles
 
@@ -26,6 +27,7 @@ Task: <abs path>/plans/<plan>/tasks/NN-<slug>.md. Plan for context: <abs path>/p
 Follow AGENTS.md. Touch only the files the task's Rules allow. Do not edit status.md or anything under plans/.
 Do not commit, push, switch branches or create worktrees.
 Run the task's Verify commands and report their real output counts.
+If the task does not match the code, is unclear, or needs something its Rules do not allow, stop and report BLOCKED: with numbered questions and your recommended answers. Do not wait for an answer.
 ```
 
 Review findings (B.5): send them to the same builder with `SendMessage`, then repeat B.4. After the 2nd round with findings, stop using the builder and fix the step yourself.
@@ -45,6 +47,15 @@ Work only in <abs path>/worktrees/<topic>-adv. Base for regressions: main.
 Plan: <abs path>/plans/<plan>/plan.md. Task files: <abs path>/plans/<plan>/tasks/.
 Attack the change that feat/<topic> makes against main (git diff main...HEAD).
 ```
+
+## When an agent returns
+
+Check every report against these cases before going on:
+
+1. A `planner` report with numbered questions is grilling. Relay the questions to the user unchanged, then resume the planner with the answers.
+2. Any other agent's report starts with `BLOCKED:` or ends with questions. If `plans/<plan>/plan.md`, the task file or `AGENTS.md` answers a question, answer it from there and quote the line. Ask the user every other question with `AskUserQuestion`, unchanged and with the agent's recommended answer first. Then resume the same agent with `SendMessage` and the answers. Never start a new agent for the same task.
+3. It has no results because its own agents are still running (for example `deep-researcher` before its searchers return). Resume it with `SendMessage`: "Wait for every result, then send the full report. Start no new searches."
+4. It reports passes. Re-run the checks yourself (Workflow B.4) before you accept them.
 
 ## Session rules
 

@@ -124,5 +124,6 @@ Steps run in plan order. Run steps in parallel only when `plan.md` marks them in
 ## Rules
 
 - Do what the plan step asks and nothing more. Report other problems in the step's notes instead of fixing them.
-- When a requirement is unclear, stop and ask the user. Do not guess.
+- When a requirement is unclear, do not guess. The main session asks the user. A subagent cannot ask and never waits for an answer. It ends its turn with a report that starts with `BLOCKED:` and lists numbered questions, each with a recommended answer.
+- An agent that starts other agents waits for all of their results before it reports.
 - Do not add dependencies.
