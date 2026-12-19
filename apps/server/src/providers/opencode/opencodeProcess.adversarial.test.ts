@@ -62,6 +62,8 @@ test('fuzz: `serve` and `run` after any global flags are never classified as tui
     const sub = pick(r, ['serve', 'run']);
     const command = [exe, ...globalFlags(r), sub, ...randomArgs(r, Math.floor(r() * 6))].join(' ');
     if (POISON.test(command)) continue;
+    // A root -p/--prompt before the subcommand is a TUI by design (ps drops the quoting).
+    if (/(^|\s)(-p|--prompt)(=|\s|$)/.test(command)) continue;
     assert.equal(classifyOpencodeCommand(command), 'host', command);
   }
 });

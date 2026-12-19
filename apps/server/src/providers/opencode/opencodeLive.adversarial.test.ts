@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { OPENCODE_SESSION_START_GRACE_MS, planLiveCards, sessionLiveStatus } from './opencodeLive.js';
 import type { LiveCard, TuiProcess } from './opencodeLive.js';
-import { openCodeStore } from './opencodeStore.js';
+import { mapV2Session, openCodeStore } from './opencodeStore.js';
 import type { OpenCodeSession } from './opencodeStore.js';
 import { sessionIdFromCommand } from './opencodeProcess.js';
 
@@ -238,7 +238,11 @@ test('path normalization: the root directory "/" matches an empty session direct
 test('FINDING: a session row with a NULL directory crashes the whole planner when any TUI has a cwd', () => {
   // FINDING: normalizePath(session.directory) is called for every session of every cwd group, and the v2
   // adapter passes `directory` through unchanged, so one bad row makes discover() throw for all cards.
-  const bad = { ...session('ses_null', '/a', 5_000), directory: null as unknown as string };
+  // The row goes through the v2 mapper, which now turns a NULL directory into ''.
+  const bad = mapV2Session({
+    id: 'ses_null', title: null, directory: null as unknown as string, model: null, tokens_input: 0, tokens_output: 0,
+    time_created: 1_000, time_updated: 5_000, time_archived: null, time_busy: null, time_idle: null, idle_outcome: null
+  });
   const good = session('ses_good', '/a', 5_000);
   assert.doesNotThrow(() => planLiveCards({
     tuis: [{ pid: 1, cwd: '/a', startedAt: 1_000, command: 'opencode' }],

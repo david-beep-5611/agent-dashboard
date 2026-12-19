@@ -170,19 +170,30 @@ export interface V2MessageRow {
 
 const KNOWN_OUTCOMES = ['succeeded', 'failed', 'interrupted'] as const;
 
+// Finite number (digit strings allowed) or undefined; anything else counts as missing.
+function finiteOrUndefined(value: unknown): number | undefined {
+  if (typeof value !== 'number' && typeof value !== 'string') return undefined;
+  if (typeof value === 'string' && value.trim() === '') return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : undefined;
+}
+
 export function mapV2Session(row: V2SessionRow): OpenCodeSession {
-  const updated = Math.max(Number(row.time_updated ?? 0), Number(row.time_busy ?? 0), Number(row.time_idle ?? 0));
-  const busy = row.time_busy != null && (row.time_idle == null || row.time_idle < row.time_busy);
+  const timeBusy = finiteOrUndefined(row.time_busy);
+  const timeIdle = finiteOrUndefined(row.time_idle);
+  const timeArchived = finiteOrUndefined(row.time_archived);
+  const updated = Math.max(finiteOrUndefined(row.time_updated) ?? 0, timeBusy ?? 0, timeIdle ?? 0);
+  const busy = timeBusy !== undefined && (timeIdle === undefined || timeIdle < timeBusy);
   const outcome = KNOWN_OUTCOMES.find((known) => known === row.idle_outcome);
   return {
     id: row.id,
     title: row.title ?? '',
-    directory: row.directory,
-    time_created: row.time_created,
+    directory: typeof row.directory === 'string' ? row.directory : '',
+    time_created: finiteOrUndefined(row.time_created) ?? 0,
     time_updated: updated,
-    time_archived: row.time_archived,
-    tokens_input: row.tokens_input,
-    tokens_output: row.tokens_output,
+    time_archived: timeArchived ?? null,
+    tokens_input: finiteOrUndefined(row.tokens_input) ?? 0,
+    tokens_output: finiteOrUndefined(row.tokens_output) ?? 0,
     model: row.model ?? '',
     activity: { busy, outcome, lastActiveAt: updated }
   };
@@ -211,12 +222,12 @@ export function mapV2Message(row: V2MessageRow, partTexts: string[]): OpenCodeMe
   texts.push(...partTexts);
 
   const time = data.time && typeof data.time === 'object' ? data.time as { completed?: unknown } : undefined;
-  const completed = Number(time?.completed ?? NaN);
+  const completed = time?.completed;
   return {
     role: 'assistant',
     content: texts.map((text) => text.trim()).filter((text) => text !== '').join('\n'),
     timestamp,
-    completed: Number.isFinite(completed) && completed > 0 ? completed : undefined
+    completed: typeof completed === 'number' && Number.isFinite(completed) && completed > 0 ? completed : undefined
   };
 }
 
@@ -271,7 +282,7 @@ function v2Store(db: DatabaseSync, hasParts: boolean): OpenCodeStore {
           SELECT id, type, time_created, data
           FROM session_message
           WHERE session_id = ?
-          ORDER BY seq ASC
+          ORDER BY seq ASC, time_created ASC, rowid ASC
         `).all(sessionId) as unknown as Array<V2MessageRow & { id: string }>;
         const partTexts = hasParts ? loadV2PartTexts(db, sessionId) : new Map<string, string[]>();
         const messages: OpenCodeMessage[] = [];

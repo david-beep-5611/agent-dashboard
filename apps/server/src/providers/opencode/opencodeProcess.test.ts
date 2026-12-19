@@ -66,6 +66,23 @@ test('classifies non-TUI processes as ignore', () => {
   }
 });
 
+test('lines that only mention agent-monitor, rg, ps or which are still ignored by the executable check', () => {
+  for (const command of [
+    'node /x/agent-monitor/dist/index.js opencode',
+    'rg opencode apps/server',
+    'ps -eo pid,args | rg opencode',
+    'which opencode',
+    '/x/agent-hook-forwarder opencode'
+  ]) {
+    assert.equal(classifyOpencodeCommand(command), 'ignore', command);
+  }
+});
+
+test('a project path or run prompt that mentions agent-monitor does not hide a real opencode command', () => {
+  assert.equal(classifyOpencodeCommand('opencode /home/u/work/agent-monitor'), 'tui');
+  assert.equal(classifyOpencodeCommand('opencode run fix the agent-monitor bug'), 'host');
+});
+
 test('every subcommand classifies to its own kind', () => {
   for (const [subcommand, kind] of Object.entries(OPENCODE_SUBCOMMANDS)) {
     assert.equal(classifyOpencodeCommand(`opencode ${subcommand}`), kind, subcommand);
@@ -75,6 +92,8 @@ test('every subcommand classifies to its own kind', () => {
 test('sessionIdFromCommand extracts an explicit session id', () => {
   assert.equal(sessionIdFromCommand('opencode -s ses_Ab12 x'), 'ses_Ab12');
   assert.equal(sessionIdFromCommand('opencode --session ses_Ab12'), 'ses_Ab12');
+  assert.equal(sessionIdFromCommand('opencode --session=ses_Ab12'), 'ses_Ab12');
+  assert.equal(sessionIdFromCommand('opencode -s=ses_Ab12'), 'ses_Ab12');
 });
 
 test('sessionIdFromCommand returns undefined when no valid session id', () => {
