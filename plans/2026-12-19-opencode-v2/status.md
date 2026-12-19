@@ -1,6 +1,6 @@
 # Status: OpenCode v2 support in the server's OpenCode provider
 
-Updated: 2026-12-19 by orchestrator
+Updated: 2026-12-19 by orchestrator (plan implemented)
 
 - [x] 0. Host probe (orchestrator, read-only)
 - [x] 1. Command classification
@@ -9,7 +9,7 @@ Updated: 2026-12-19 by orchestrator
 - [x] 4. Live-card planner and status policy B
 - [x] 5. History sync for v2
 - [x] 6. System test with a seeded v2 database
-- [~] 7. Host acceptance (orchestrator)
+- [x] 7. Host acceptance (orchestrator)
 
 Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes)
 
@@ -43,3 +43,8 @@ Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes
   - `opencode run` (no TUI, service alive) shows a `running` host card (no pid) while busy. When it ends, the card goes away and the turn lands in history as `finished`. The result is empty because the model call failed (Z.AI quota exhausted).
   - Not checked live: a TUI bound to a real session going `running` → `waiting_input` after a typed prompt. It needs typing into the TUI and a working model; it is covered by the opencodeLive tests. The `opencode run` check added one session (`/tmp/ocv2-scratch`) to the real OpenCode DB.
   - The GLM-5.4 adversary is unavailable: the Z.AI quota is exhausted until 2026-12-25 01:09. The adversarial pass runs on a Sonnet subagent in `worktrees/ocv2-adv` instead; rerun with GLM after the reset if wanted.
+- 2026-12-19: Adversarial pass (Sonnet, because the GLM quota is exhausted) on branch `ocv2-adv`. It added five `*.adversarial.test.ts` files: fuzz/property tests, the legacy and old-binding oracles (300 random DBs and 4000 random inputs, equivalent), 400 fuzzed history interleavings, a provider wiring test with a fake `ps`, and 24 mutations (6 survived the existing tests; all are killed now).
+  - Fixed (step 7b): F1/F2/F5 v2 row sanitizing in `mapV2Session` (the real schema has these columns NOT NULL, so this only matters on schema drift); F3 a per-session try/catch in the sync; F6 a root `-p/--prompt` now means TUI (`ps` drops the quoting, so `opencode -p fix auth` was `ignore`); F7 `Object.hasOwn`; F8/F9 removed the exclusion regex (quadratic, and it hid commands mentioning agent-monitor; the executable check already covers it); F10 `--session=`; F11 `completed` must be a number; F12 `seq` tie-breakers.
+  - Left as `todo` tests: F4 store detection is cached until restart; F13 the legacy part join on `session_id`; F14 two turns with the same start ms share one history row; F15 an interrupted turn followed by a newer one depends on sync timing (legacy design).
+  - Known risk, now with tests: a stale busy flag (service killed mid-turn) also keeps that last turn out of history.
+- 2026-12-19: Final on `opencode-v2`: `npm test` 231 (227 pass, 0 fail, 4 todo), `test:system` 11/11, `test:e2e` 8/8, typecheck and build pass; live discovery gives 0 cards with only the service running. Plan implemented. Open questions 1 to 4 keep their defaults. When merging into the main checkout, expect a conflict in `tests/system/harness.ts` (the `env` option exists on both sides). The dashboard on :8787 was stopped during this work and has not been restarted.

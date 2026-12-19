@@ -1,7 +1,7 @@
 # OpenCode v2 support in the server's OpenCode provider
 
 - Date: 2026-12-19
-- State: draft
+- State: implemented
 - Request: Make the server's OpenCode provider show the user's real OpenCode v2.6.1 sessions (live cards and history), not the 「待命题」 placeholder.
 - Brief: brief.md (assumed). Research: skipped (declined). Facts were verified on the host by the caller. Step 0 covers the remaining host checks.
 
