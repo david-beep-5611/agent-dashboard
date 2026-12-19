@@ -6,9 +6,9 @@ Updated: 2026-12-19 by orchestrator
 - [x] 1. Command classification
 - [x] 2. Store seam with the legacy adapter (behaviour-preserving)
 - [~] 3. v2 adapter
-- [ ] 4. Live-card planner and status policy B
-- [ ] 5. History sync for v2
-- [ ] 6. System test with a seeded v2 database
+- [~] 4. Live-card planner and status policy B
+- [~] 5. History sync for v2
+- [~] 6. System test with a seeded v2 database
 - [ ] 7. Host acceptance (orchestrator)
 
 Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes)
@@ -32,3 +32,4 @@ Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes
 - 2026-12-19: Step 1 built by agent-dashboard-20261219-01 (25 steps, $0.08); gate and Test-AppliedPatch passed. Host: opencodeProcess.test.ts 6/6, typecheck pass. Deviation kept on purpose: the builder changed `sessionIdFromCommand` from `\b(?:-s|--session)` to `(?:^|\s)(?:-s|--session)`. The old regex never matched (`\b` cannot sit between a space and `-`), so explicit `-s` binding was dead code before; it works now. Note for the orchestrator: `Test-AppliedPatch` counts the `node_modules` symlink as untracked, so remove the link for the check and restore it after.
 - 2026-12-19: Step 2 built by agent-dashboard-20261219-02 (35 steps, $0.15); gate passed. Applied with `--3way` after step 1 (import conflict in OpenCodeProvider.ts, resolved by keeping both imports). Orchestrator fix: one test read a non-existent `m.id` (test files are not typechecked); it now compares `timestamp`. Host: `npm test` 106/106, typecheck and build pass, Test-AppliedPatch passed (remove `packages/shared/dist` and the node_modules link first).
 - 2026-12-19: Step 3 deviation from the plan mapping, based on step 0 data: `synthetic`, `system` and `compaction` messages are dropped (not kept with empty content), because 8 of 116 host turns end with a `system`/`synthetic` message after the last assistant message, and keeping them would hide those turns from history. Unknown types are dropped too. Assistant text is read from inline `data.content[]` text entries first, then `session_part` text parts.
+- 2026-12-19: User switched the workflow for this plan: local Sonnet `builder` subagents in worktrees, orchestrator reviews (no msb-wiz). Step 3 is built in `worktrees/opencode-v2`. Steps 4, 5 and 6 run in parallel on branches `ocv2-s4`, `ocv2-s5`, `ocv2-s6` (worktrees `worktrees/ocv2-s*`, from cd9a427) before step 3 lands. Steps 4 and 5 add the same one-line `activity?` field to `OpenCodeSession` (trivial merge conflict). Step 5's test uses a fake source shaped like the v2 adapter output; step 6's system test is expected to fail until step 3 is merged. Task 5 adds a guard the plan lacked: a busy session's open turn is not recorded, because intermediate v2 assistant messages (`finish: tool-calls`) already carry `time.completed`.
