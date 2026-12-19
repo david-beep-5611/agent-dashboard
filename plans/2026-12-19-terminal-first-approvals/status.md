@@ -4,10 +4,10 @@ Updated: 2026-12-19 by planner
 
 - [x] 1. Forwarder and decision semantics (Q3, Q4)
 - [x] 2. Subagent identity and the waiting rule (Q2, closes #4)
-- [~] 3a. Outcome fields (Q7, database and API only)
+- [x] 3a. Outcome fields (Q7, database and API only)
 - [x] 3b. Transcript rejection reader (probe P1-P4 first)
-- [ ] 3c. Terminal-answer detection and release (Q7b, closes #1 part 2)
-- [~] 4. Card UI: subagent labels and stale clicks
+- [~] 3c. Terminal-answer detection and release (Q7b, closes #1 part 2)
+- [x] 4. Card UI: subagent labels and stale clicks
 - [~] 5. E2 live harness and acceptance (probe first; live run only after the user's go)
 - [x] 6. Instruction cleanup (Q11)
 
@@ -48,3 +48,6 @@ Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes
 - 2026-12-19: Step 5 built and merged, status stays `[~]` until the live acceptance run. Reviewer: approve. Offline: `test:live` 16 tests, 12 pass, 4 skipped. Deviations: an extra offline test file `tests/live/scratch.live.test.ts`; `Terminal.waitQuiet`; `removeProjectEntry` takes an optional test-hook argument. Open points for the live run: `stop()` signals only the `script` process, so a surviving `claude` child could rewrite `~/.claude.json` after cleanup (wait for the process to exit before cleanup if the run shows it); the temp-file write in `removeProjectEntry` sits outside its try (a write failure could leave one temp file); the UI patterns in L1 to L4 are guesses (fix in step 05b if needed).
 - 2026-12-19: Steps 3a and 4 run in parallel (disjoint files except `tests/e2e/approvals.e2e.test.ts`, merged by hand).
 - 2026-12-19: Open question 1b answered by the user: yes, bound late upgrades to the current turn (recommended). Task 03c is written with it.
+- 2026-12-19: Step 4 done. Unit 327 pass (330 tests, 3 todo), system 17/17, e2e 16/16 (2 new: subagent chips, stale click without banner). Reviewer: approve. Deviation: `api.ts` reads `import.meta.env?.VITE_*` so the module can be imported under `tsx --test` (the build still inlines both values; checked by the reviewer). The stale-click E1 test blocks WebSocket frames with a `script.addPreloadScript` in the page, so it needs no sleep.
+- 2026-12-19: Step 3a done. Unit 344 pass (347 tests, 3 todo), system 22/22 (5 new), e2e 16/16. Reviewer: approve. Extra system case: an unknown `?by=` value is recorded as `dashboard`. The migration test lives in `StateStore.outcomes.test.ts` (old-schema table built before the import).
+- 2026-12-19: Observation: two e2e runs, each right after a build and while other worktrees ran their own Vite and Firefox, failed the older card-UI cases (6 of 16). Reruns with nothing else running were clean (16/16, three times). The likely cause is the Vite dependency cache in the shared `node_modules` when stacks run in parallel. Not fixed (out of scope); run e2e one at a time.
