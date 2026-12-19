@@ -26,13 +26,13 @@ Run every command from the checkout or worktree you are working in.
 - `apps/server/src/providers/<provider>/`: one provider per CLI (`claude`, `codex`, `grok`, `opencode`) behind `providers/AgentProvider.ts`.
 - `apps/server/src/services/`: `DiscoveryService.ts` (polling) and `StateStore.ts` (live state, approvals). `db/Database.ts` is the history store. `http/router.ts` and `ws/WebSocketHub.ts` serve the web app.
 - `scripts/agent-hook-forwarder.mjs`: the hook every CLI calls. `scripts/install-hooks.mjs` writes it into the user's global CLI configs.
-- `apps/web/src/`: `App.tsx` is the classic UI, `argo/` the card UI, `api.ts` all HTTP and WebSocket access.
+- `apps/web/src/`: `argo/` is the card UI, where all UI work goes. `App.tsx` is the classic UI, which is frozen (see Conventions). `api.ts` is all HTTP and WebSocket access.
 - Tests: `*.test.ts` next to the source (unit), `*.adversarial.test.ts` next to the source (adversarial pass), `tests/system/`, `tests/e2e/`.
 
 ## Conventions
 
-- Classic UI: one large file, `apps/web/src/App.tsx`, with its CSS in `apps/web/src/styles.css`. Its labels are Chinese (xianxia theme). Do not restyle or translate it.
-- Card UI: `apps/web/src/argo/`, with its own CSS file and English labels. Logic goes in pure functions in `*Model.ts` files, with `node:test` tests next to them (`*.test.ts`). React components stay thin.
+- Classic UI (`apps/web/src/App.tsx`, `apps/web/src/styles.css`, Chinese labels): frozen. No plan, task or fix changes it, and no new feature is added to it. Shared type and API changes must be additive so it keeps compiling untouched. If that is impossible, a step may make only the smallest compile-only edit to it, named in the task's Rules. Tests and e2e tests cover the card UI only.
+- Card UI: `apps/web/src/argo/`, with its own CSS file and English labels. All UI work goes here. Logic goes in pure functions in `*Model.ts` files, with `node:test` tests next to them (`*.test.ts`). React components stay thin.
 - All HTTP and WebSocket access goes through `apps/web/src/api.ts`. Shared types come from `@agent-monitor/shared` (`packages/shared/src/types.ts`).
 - Server: ESM, and relative imports end in `.js`. A test that needs the database sets `AGENT_MONITOR_DATA_DIR` to a `mkdtempSync` dir before a dynamic `import()`. Copy the pattern in `apps/server/src/services/StateStore.discovery.test.ts`.
 - Use `import type` for type-only imports. Icons come from `lucide-react`. Provider logos are in `apps/web/public/provider-icon/<provider>.svg`.
