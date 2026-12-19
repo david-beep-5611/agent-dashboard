@@ -15,13 +15,13 @@ import { startServer, openWs } from '../system/harness.js';
 import type { RunningServer, WsClient } from '../system/harness.js';
 import { createScratch } from './scratch.js';
 import type { Scratch } from './scratch.js';
-import { ENTER, ESC, describeFailure, startTerminal } from './terminal.js';
+import { ENTER, ESC, describeFailure, newScreenText, squash, startTerminal, trustDialogKeys } from './terminal.js';
 import type { Terminal } from './terminal.js';
 
 const LIVE = process.env.AGENT_MONITOR_LIVE === '1';
 const SKIP = LIVE ? false : 'set AGENT_MONITOR_LIVE=1 to run the live Claude tests (npm run test:live)';
 const SCENARIO_TIMEOUT_MS = 120_000;
-const PERMISSION_PROMPT = /Do you want to proceed|permission/i;
+const PERMISSION_PROMPT = /Do\s*you\s*want\s*to\s*proceed|permission/i;
 const TOUCH_PROMPT = 'Run this exact command with the Bash tool and nothing else: touch hello.txt';
 
 // The fields this plan adds to the approval frame. The shared type may not carry
@@ -90,7 +90,7 @@ describe('live Claude Code', () => {
       const screen = await term.waitFor(PERMISSION_PROMPT, 30_000);
 
       // Accept in the terminal: option 1 when the prompt lists it, else ENTER.
-      term.send(/1\.\s*Yes/i.test(screen) ? '1' : ENTER);
+      term.send(/1\.\s*Yes/i.test(screen) || /1\.Yes/i.test(squash(screen)) ? '1' : ENTER);
 
       const resolved = await waitApproval(from, (a) => a.id === pending.id && a.status !== 'pending');
       assert.ok(['approved', 'answered_in_terminal'].includes(resolved.status), `status was ${resolved.status}`);
@@ -200,13 +200,40 @@ async function withClaude(body: (term: Terminal, from: number) => Promise<void>)
   }
 }
 
-// Waits until the start-up output settles, pressing ENTER once on the trust-folder prompt.
+// Waits until the start-up output settles, getting past the trust-folder dialog.
+// The dialog's default is "No, exit", so the keys come from trustDialogKeys.
+// The screen text only grows, so after each answer only the output that arrived
+// since then is checked: the dismissed dialog stays in the older text.
 async function waitReady(term: Terminal): Promise<void> {
+  const failure = /didn'?tstartbecausethisfolderisn'?ttrusted/i;
+  const refused = (text: string): boolean => failure.test(squash(text));
+  const fail = (): never => {
+    throw new Error('Claude Code did not accept the trust dialog');
+  };
+
   await term.waitQuiet(2500, 60_000);
-  if (/trust/i.test(term.screen())) {
-    term.send(ENTER);
+  let fresh = term.screen();
+  for (let attempt = 0; ; attempt++) {
+    if (refused(fresh)) fail();
+    const keys = trustDialogKeys(fresh);
+    if (keys.length === 0) break;
+    if (attempt >= 3) fail();
+    const before = term.screen();
+    for (const [index, key] of keys.entries()) {
+      if (index > 0) await sleep(300);
+      term.send(key);
+    }
     await sleep(1000);
     await term.waitQuiet(2500, 60_000);
+    const after = term.screen();
+    const added = newScreenText(before, after);
+    if (added === undefined) {
+      // Cannot tell what is new: assume no dialog and send no more keys. Failure
+      // text cannot be old here (it would have thrown), so any in `after` is new.
+      if (refused(after)) fail();
+      break;
+    }
+    fresh = added;
   }
   if (term.screen().trim() === '') throw new Error('Claude printed nothing after start-up');
 }
