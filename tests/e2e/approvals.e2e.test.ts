@@ -8,7 +8,7 @@ import { createServer, type Server } from 'node:http';
 import { freePort } from '../system/harness.js';
 import { startStack, type Stack } from './stack.js';
 import { runForwarder } from './forwarder.js';
-import { permissionRequest, userPromptSubmit } from './claudeFixtures.js';
+import { permissionRequest, postToolUse, userPromptSubmit } from './claudeFixtures.js';
 
 let stack: Stack;
 
@@ -132,3 +132,99 @@ test('no server listening leaves no decision', { timeout: 30000 }, async () => {
   assert.equal(result.stdout, '');
 });
 
+
+// The card for one cwd as the page shows it: its status pill and how many questions it lists.
+function cardState(cwd: string): string {
+  return `(() => {
+    const loc = document.querySelector(${JSON.stringify(`.argo-card-location[title=${JSON.stringify(cwd)}]`)});
+    const card = loc?.closest('.argo-card');
+    return card ? {
+      label: card.querySelector('.argo-pill')?.textContent ?? '',
+      questions: card.querySelectorAll('.argo-question').length
+    } : null;
+  })()`;
+}
+
+function cardShows(cwd: string, label: string, questions: number): string {
+  return `(() => {
+    const state = ${cardState(cwd)};
+    return !!state && state.label === ${JSON.stringify(label)} && state.questions === ${questions};
+  })()`;
+}
+
+// Clicks Approve or Reject on the question whose summary contains `command`.
+function answer(cwd: string, command: string, button: 'argo-approve' | 'argo-reject'): string {
+  return `(() => {
+    const loc = document.querySelector(${JSON.stringify(`.argo-card-location[title=${JSON.stringify(cwd)}]`)});
+    const question = [...(loc?.closest('.argo-card')?.querySelectorAll('.argo-question-approval') ?? [])]
+      .find((el) => el.textContent.includes(${JSON.stringify(command)}));
+    const target = question?.querySelector(${JSON.stringify(`.${button}`)});
+    if (!target) return false;
+    target.click();
+    return true;
+  })()`;
+}
+
+function decisionOf(stdout: string): string {
+  return (JSON.parse(stdout) as { hookSpecificOutput: { decision: { behavior: string } } })
+    .hookSpecificOutput.decision.behavior;
+}
+
+test('a main session and two subagents hold three approvals on one card and settle one by one', { timeout: 90000 }, async () => {
+  const sessionId = randomUUID();
+  const cwd = newCwd();
+  const endpoint = hookEndpoint(stack.server.baseUrl);
+  const tag = randomUUID().slice(0, 8);
+  const commands = { main: `echo main-${tag}`, a: `echo agent-a-${tag}`, b: `echo agent-b-${tag}` };
+
+  assert.equal((await runForwarder(endpoint, userPromptSubmit({ sessionId, cwd, prompt: 'three holds' })).done).code, 0);
+
+  const exited = new Set<string>();
+  const hold = (name: string, run: ReturnType<typeof runForwarder>): ReturnType<typeof runForwarder> => {
+    void run.done.then(() => exited.add(name));
+    return run;
+  };
+
+  // One request at a time, so the rows keep the order main, A, B.
+  const main = hold('main', runForwarder(endpoint, permissionRequest({
+    sessionId, cwd, toolInput: { command: commands.main }
+  })));
+  await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 1));
+  const agentA = hold('a', runForwarder(endpoint, permissionRequest({
+    sessionId, cwd, toolInput: { command: commands.a }, agentId: 'agent-a', agentType: 'builder'
+  })));
+  await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 2));
+  const agentB = hold('b', runForwarder(endpoint, permissionRequest({
+    sessionId, cwd, toolInput: { command: commands.b }, agentId: 'agent-b', agentType: 'reviewer'
+  })));
+  await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 3));
+
+  // Approve A: only A's forwarder answers.
+  assert.equal(await stack.browser.evaluate<boolean>(answer(cwd, commands.a, 'argo-approve')), true);
+  const resultA = await agentA.done;
+  assert.equal(resultA.code, 0);
+  assert.equal(decisionOf(resultA.stdout), 'allow');
+  await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 2));
+  assert.deepEqual([...exited].sort(), ['a']);
+
+  // Reject B.
+  assert.equal(await stack.browser.evaluate<boolean>(answer(cwd, commands.b, 'argo-reject')), true);
+  const resultB = await agentB.done;
+  assert.equal(resultB.code, 0);
+  assert.equal(decisionOf(resultB.stdout), 'deny');
+  await stack.browser.waitFor(cardShows(cwd, 'Needs approval', 1));
+  assert.deepEqual([...exited].sort(), ['a', 'b']);
+
+  // A sibling tool event while main is still held must not flip the card to running.
+  assert.equal((await runForwarder(endpoint, postToolUse({ sessionId, cwd })).done).code, 0);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(await stack.browser.evaluate<boolean>(cardShows(cwd, 'Needs approval', 1)), true);
+  assert.equal(exited.has('main'), false);
+
+  // Approve main: nothing is pending any more.
+  assert.equal(await stack.browser.evaluate<boolean>(answer(cwd, commands.main, 'argo-approve')), true);
+  const resultMain = await main.done;
+  assert.equal(resultMain.code, 0);
+  assert.equal(decisionOf(resultMain.stdout), 'allow');
+  await stack.browser.waitFor(cardShows(cwd, 'Running', 0));
+});

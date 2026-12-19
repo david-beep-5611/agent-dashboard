@@ -45,3 +45,21 @@ export function userPromptSubmit(options: Base & { prompt: string }): Record<str
     prompt: options.prompt
   };
 }
+
+export function postToolUse(options: Base & {
+  toolName?: string;
+  toolInput?: Record<string, unknown>;
+  agentId?: string;
+  agentType?: string;
+}): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    ...base('PostToolUse', options),
+    permission_mode: 'default',
+    tool_name: options.toolName ?? 'Read',
+    tool_input: options.toolInput ?? { file_path: '/tmp/e1' },
+    tool_response: { ok: true }
+  };
+  if (options.agentId !== undefined) payload.agent_id = options.agentId;
+  if (options.agentType !== undefined) payload.agent_type = options.agentType;
+  return payload;
+}

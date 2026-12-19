@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentEvent, AgentStatus, ApprovalRequest, DashboardStats, HistoryProviderFilter, TaskHistory } from '@agent-monitor/shared';
 import { serverConfig } from '../config.js';
+import { subagentOf } from '../util/claudeApproval.js';
 import { cleanTaskText } from '../util/taskText.js';
 
 export class AppDatabase {
@@ -704,16 +705,19 @@ function rowToAgent(row: Record<string, unknown>): AgentStatus {
 }
 
 function rowToApproval(row: Record<string, unknown>): ApprovalRequest {
+  const payload = parseJson(row.payload_json);
+  const subagent = row.provider === 'claude' ? subagentOf(payload) : undefined;
   return {
     id: String(row.id),
     agentId: String(row.agent_id),
     provider: row.provider as ApprovalRequest['provider'],
     toolName: String(row.tool_name),
     summary: String(row.summary),
-    payload: parseJson(row.payload_json),
+    payload,
     status: row.status as ApprovalRequest['status'],
     createdAt: String(row.created_at),
-    resolvedAt: nullableString(row.resolved_at)
+    resolvedAt: nullableString(row.resolved_at),
+    ...(subagent ? { subagentId: subagent.id, ...(subagent.type ? { subagentType: subagent.type } : {}) } : {})
   };
 }
 

@@ -96,13 +96,41 @@ function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+function newestFirst(a: ApprovalRequest, b: ApprovalRequest): number {
+  return compareCodeUnits(b.createdAt, a.createdAt) || compareCodeUnits(a.id, b.id);
+}
+
+function claudeKey(approval: ApprovalRequest): string {
+  return `${approval.provider}:${approval.agentId}:${approval.subagentId ?? ''}`;
+}
+
+// Card-only version of isCurrentApproval. A Claude subagent shares its parent's
+// session, so a Claude row is current when it is the newest pending row of its own
+// (agentId, subagentId) key; the shared rule would keep only one row per agent.
+export function isCurrentCardApproval(
+  approval: ApprovalRequest,
+  agents: AgentStatus[],
+  approvals: ApprovalRequest[]
+): boolean {
+  if (approval.provider !== 'claude') return isCurrentApproval(approval, agents, approvals);
+  const key = claudeKey(approval);
+  const newest = approvals
+    .filter((item) => item.status === 'pending' && claudeKey(item) === key)
+    .sort(newestFirst)[0];
+  if (newest?.id !== approval.id) return false;
+  const agent = agents.find((item) => item.id === approval.agentId);
+  return Boolean(agent?.approval?.id === approval.id ||
+    agent?.status === 'waiting_approval' ||
+    agent?.waitingFor?.toLowerCase().includes('permission'));
+}
+
 export function buildSessionCards(agents: AgentStatus[], approvals: ApprovalRequest[]): SessionCard[] {
   const pending = approvals.filter((approval) => approval.status === 'pending');
   const agentIds = new Set(agents.map((agent) => agent.id));
 
   const keptApprovals = pending.filter((approval) => {
     if (agentIds.has(approval.agentId)) {
-      return isCurrentApproval(approval, agents, approvals);
+      return isCurrentCardApproval(approval, agents, approvals);
     }
     // Orphan approvals have no agent, so isCurrentApproval is always false for
     // Claude/Grok (it needs the agent). Codex/OpenCode/Gemini orphans are always
@@ -110,8 +138,10 @@ export function buildSessionCards(agents: AgentStatus[], approvals: ApprovalRequ
     // (agentId, provider) group, so a held permission prompt stays visible.
     if (approval.provider !== 'claude' && approval.provider !== 'grok') return true;
     const newest = pending
-      .filter((item) => item.agentId === approval.agentId && item.provider === approval.provider)
-      .sort((a, b) => compareCodeUnits(b.createdAt, a.createdAt) || compareCodeUnits(a.id, b.id))[0];
+      .filter((item) => approval.provider === 'claude'
+        ? claudeKey(item) === claudeKey(approval)
+        : item.agentId === approval.agentId && item.provider === approval.provider)
+      .sort(newestFirst)[0];
     return newest?.id === approval.id;
   });
 
@@ -269,11 +299,17 @@ export function applyLiveMessage(snapshot: DashboardSnapshot, message: WsMessage
 
 export function applyResolvedApproval(snapshot: DashboardSnapshot, resolved: ApprovalRequest): DashboardSnapshot {
   if (!isNonEmptyObject(resolved) || typeof resolved.id !== 'string') return snapshot;
+  // Another pending prompt of the same Claude session (main or a subagent) keeps the card waiting.
+  const otherPending = resolved.provider === 'claude' && snapshot.approvals.some((item) =>
+    item.id !== resolved.id &&
+    item.status === 'pending' &&
+    item.provider === 'claude' &&
+    item.agentId === resolved.agentId);
   return {
     ...snapshot,
     approvals: snapshot.approvals.filter((item) => item.id !== resolved.id),
     agents: snapshot.agents.map((agent) => agent.id === resolved.agentId
-      ? {
+      ? otherPending ? { ...agent, updatedAt: resolved.resolvedAt ?? agent.updatedAt } : {
         ...agent,
         status: resolved.status === 'approved' ? 'running' : 'idle',
         currentTool: undefined,

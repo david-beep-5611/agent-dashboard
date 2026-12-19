@@ -1,6 +1,7 @@
 import type { AgentEvent, AgentStatus, ApprovalRequest, DashboardSnapshot, HistoryDetail, HistoryProviderFilter, TaskHistory } from '@agent-monitor/shared';
 import { AppDatabase } from '../db/Database.js';
 import { MAX_TIMER_MS } from '../util/approvalTimeout.js';
+import { subagentOf } from '../util/claudeApproval.js';
 import { newId, stableId } from '../util/ids.js';
 import { taskStartFromTranscriptFile } from '../util/claudeTranscript.js';
 import { cleanTaskText } from '../util/taskText.js';
@@ -51,7 +52,7 @@ export class StateStore {
       previous.metadata?.statusSource === 'hook' &&
       !previous.metadata?.discoveryMissing &&
       (agent.metadata?.statusSource === 'process' || Date.parse(previous.updatedAt) > Date.parse(agent.updatedAt));
-    const merged = {
+    let merged: AgentStatus = {
       ...agent,
       startedAt: previous?.startedAt ?? agent.startedAt,
       task: codexDiscovery ? agent.task : agent.task ?? previous?.task,
@@ -80,6 +81,9 @@ export class StateStore {
       (merged.status === 'finished' || merged.status === 'error')) {
       merged.finishedAt = previous.finishedAt;
     }
+    // A discovery poll reports the CLI's own status ("running"); it must not hide an
+    // approval that is still pending (issue #4).
+    if (merged.provider === 'claude') merged = this.applyClaudeWaitingRule(merged);
     const changed = !previous || comparableAgent(previous) !== comparableAgent(merged);
     this.agents.set(agent.id, merged);
     if (changed) this.db.upsertAgent(merged);
@@ -89,7 +93,7 @@ export class StateStore {
   applyEvent(event: AgentEvent): { agent: AgentStatus; approval?: ApprovalRequest; completed?: boolean; history?: TaskHistory } {
     this.db.insertEvent(event);
     const current = this.ensureAgent(event);
-    const agent = reduceAgent(current, event);
+    let agent = reduceAgent(current, event);
     this.agents.set(agent.id, agent);
     this.db.upsertAgent(agent);
 
@@ -106,6 +110,14 @@ export class StateStore {
       approval = createApproval(agent, event);
       this.db.upsertApproval(approval);
       agent.approval = approval;
+    }
+    if (event.provider === 'claude' && event.type !== 'finished' && event.type !== 'error') {
+      // Any tool event, from the main session or a subagent, must not flip a card to
+      // running while approvals are still pending. A Stop or an error ends the turn, so
+      // the card follows its normal reduction.
+      agent = this.applyClaudeWaitingRule(agent);
+      this.agents.set(agent.id, agent);
+      this.db.upsertAgent(agent);
     }
     if ((event.provider === 'codex' || event.provider === 'grok') && event.type === 'tool_finished') {
       this.resolveMatchingProviderApproval(event, 'approved');
@@ -262,7 +274,12 @@ export class StateStore {
     this.db.upsertApproval(resolved);
     const agent = this.agents.get(resolved.agentId);
     const hasPendingApproval = this.db.listApprovals().some((item) => item.agentId === resolved.agentId);
-    if (agent?.approval?.id === resolved.id || (agent?.status === 'waiting_approval' && !hasPendingApproval)) {
+    if (agent && resolved.provider === 'claude' && hasPendingApproval) {
+      // Other prompts of this session (main or subagents) are still waiting.
+      const updated = this.applyClaudeWaitingRule(agent);
+      this.agents.set(updated.id, updated);
+      this.db.upsertAgent(updated);
+    } else if (agent?.approval?.id === resolved.id || (agent?.status === 'waiting_approval' && !hasPendingApproval)) {
       const updated = {
         ...agent,
         status: status === 'approved' ? 'running' as const : 'idle' as const,
@@ -282,6 +299,22 @@ export class StateStore {
       waiter.resolve(resolved);
     }
     return resolved;
+  }
+
+  // Claude waiting rule: while the card has pending approvals it is waiting_approval and
+  // shows the newest one. With none pending the card is returned unchanged.
+  private applyClaudeWaitingRule(agent: AgentStatus): AgentStatus {
+    const pending = this.db.listApprovals().filter((item) => item.agentId === agent.id);
+    const newest = pending.sort((a, b) => compareCodeUnits(b.createdAt, a.createdAt) || compareCodeUnits(a.id, b.id))[0];
+    if (!newest) return agent;
+    return {
+      ...agent,
+      status: 'waiting_approval',
+      approval: newest,
+      waitingFor: newest.summary,
+      currentTool: newest.toolName,
+      activeSince: agent.activeSince ?? newest.createdAt
+    };
   }
 
   private ensureAgent(event: AgentEvent): AgentStatus {
@@ -588,16 +621,23 @@ function createApproval(agent: AgentStatus, event: AgentEvent): ApprovalRequest 
   const payload = event.payload as Record<string, unknown>;
   const toolName = getToolName(payload) ?? 'unknown';
   const summary = summarizeApproval(payload);
+  // A Claude subagent shares its parent's session_id, so its identity joins the id.
+  const subagent = agent.provider === 'claude' ? subagentOf(event.payload) : undefined;
   return {
-    id: stableId(agent.id, toolName, summary, event.ts),
+    id: stableId(agent.id, toolName, summary, event.ts, subagent?.id),
     agentId: agent.id,
     provider: agent.provider,
     toolName,
     summary,
     status: 'pending',
     payload: event.payload,
-    createdAt: event.ts
+    createdAt: event.ts,
+    ...(subagent ? { subagentId: subagent.id, ...(subagent.type ? { subagentType: subagent.type } : {}) } : {})
   };
+}
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function getToolName(payload: Record<string, unknown>): string | undefined {
