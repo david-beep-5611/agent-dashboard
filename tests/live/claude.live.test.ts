@@ -15,7 +15,7 @@ import { startServer, openWs } from '../system/harness.js';
 import type { RunningServer, WsClient } from '../system/harness.js';
 import { createScratch } from './scratch.js';
 import type { Scratch } from './scratch.js';
-import { ENTER, ESC, startTerminal } from './terminal.js';
+import { ENTER, ESC, describeFailure, startTerminal } from './terminal.js';
 import type { Terminal } from './terminal.js';
 
 const LIVE = process.env.AGENT_MONITOR_LIVE === '1';
@@ -189,6 +189,11 @@ async function withClaude(body: (term: Terminal, from: number) => Promise<void>)
   try {
     await waitReady(term);
     await body(term, from);
+  } catch (error) {
+    const original = error instanceof Error ? error.message : String(error);
+    const hasSettings = fs.existsSync(path.join(dir, '.claude', 'settings.json'));
+    const block = describeFailure(term.screen(), liveWs().messages.slice(from), dir, hasSettings);
+    throw new Error(`${original}\n${block}`, { cause: error });
   } finally {
     await term.stop();
     fs.rmSync(path.join(dir, 'hello.txt'), { force: true });
@@ -203,6 +208,7 @@ async function waitReady(term: Terminal): Promise<void> {
     await sleep(1000);
     await term.waitQuiet(2500, 60_000);
   }
+  if (term.screen().trim() === '') throw new Error('Claude printed nothing after start-up');
 }
 
 // Types the text, then presses ENTER separately so the TUI does not read it as a paste.
