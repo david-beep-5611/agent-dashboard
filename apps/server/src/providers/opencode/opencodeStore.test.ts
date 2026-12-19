@@ -669,3 +669,57 @@ test('once v2 is detected, sqlite_master is not queried again', () => {
   }
   assert.equal(detections, 1);
 });
+
+// ---- idle outcome attached to the closing message ----
+
+function turnWithIdle(idleData: unknown): ReturnType<ReturnType<typeof openCodeStore>['messages']> {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Message(db, 'm1', 'ses_1', 'user', 1, 100, { text: 'task' });
+  insertV2Message(db, 'm2', 'ses_1', 'assistant', 2, 200, { content: [], time: { completed: 250 } });
+  insertV2Message(db, 'm3', 'ses_1', 'idle', 3, 300, idleData);
+  return openCodeStore(db).messages('ses_1');
+}
+
+test('v2 idle outcome and error message are attached to the preceding assistant message', () => {
+  const messages = turnWithIdle({ outcome: 'failed', time: 300, error: { type: 'x', message: ' quota exhausted ', status: 429 } });
+  assert.deepEqual(messages.map((m) => m.role), ['user', 'assistant'], 'the idle message itself is not returned');
+  assert.equal(messages[1].outcome, 'failed');
+  assert.equal(messages[1].error, 'quota exhausted');
+  assert.equal(messages[0].outcome, undefined);
+});
+
+test('v2 idle succeeded and interrupted are attached without an error', () => {
+  assert.equal(turnWithIdle({ outcome: 'succeeded', time: 300 })[1].outcome, 'succeeded');
+  const interrupted = turnWithIdle({ outcome: 'interrupted', time: 300 })[1];
+  assert.equal(interrupted.outcome, 'interrupted');
+  assert.equal(interrupted.error, undefined);
+});
+
+test('v2 idle with an unknown outcome is ignored', () => {
+  const message = turnWithIdle({ outcome: 'weird', time: 300 })[1];
+  assert.equal(message.outcome, undefined);
+});
+
+test('v2 idle error as a plain string is used, and long errors are capped at 500 characters', () => {
+  assert.equal(turnWithIdle({ outcome: 'failed', error: 'plain' })[1].error, 'plain');
+  assert.equal(turnWithIdle({ outcome: 'failed', error: { message: 'x'.repeat(900) } })[1].error?.length, 500);
+});
+
+test('v2 idle as the first message is ignored', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Message(db, 'm1', 'ses_1', 'idle', 1, 100, { outcome: 'failed' });
+  assert.deepEqual(openCodeStore(db).messages('ses_1'), []);
+});
+
+test('v2 a later idle overwrites an earlier outcome on the same message', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Message(db, 'm1', 'ses_1', 'assistant', 1, 100, { content: [], time: { completed: 150 } });
+  insertV2Message(db, 'm2', 'ses_1', 'idle', 2, 200, { outcome: 'failed', error: 'boom' });
+  insertV2Message(db, 'm3', 'ses_1', 'idle', 3, 300, { outcome: 'succeeded' });
+  const [message] = openCodeStore(db).messages('ses_1');
+  assert.equal(message.outcome, 'succeeded');
+  assert.equal(message.error, undefined);
+});

@@ -334,3 +334,85 @@ test('a subagent session gets no rows', () => {
   syncOpenCodeHistory(source, appDb);
   assert.equal(appDb.listSessionHistory(child).length, 0);
 });
+
+// ---- failed turns ----
+
+function idleWith(db: DatabaseSync, sessionId: string, at: number, data: Record<string, unknown>): void {
+  insertMessage(db, sessionId, 'idle', at, { time: { created: at }, ...data });
+}
+
+test('a failed turn without reply text is an error row whose result is the error text, with an error event', () => {
+  const { db, source } = setup();
+  const id = 'ses_failed_noreply';
+  insertSession(db, { id, time_created: base, time_idle: base + 5 * minute });
+  user(db, id, base + 1 * minute, 'do it');
+  assistant(db, id, base + 2 * minute, { completed: base + 3 * minute, finish: 'error' });
+  idleWith(db, id, base + 4 * minute, { outcome: 'failed', error: { message: 'quota exhausted' } });
+
+  syncOpenCodeHistory(source, appDb);
+  const [row] = appDb.listSessionHistory(id);
+  assert.equal(row.finalStatus, 'error');
+  assert.equal(row.resultSummary, 'quota exhausted');
+  const finalEvent = appDb.listEventsForHistory(row).find((event) => event.type === 'error' || event.type === 'finished');
+  assert.equal(finalEvent?.type, 'error');
+});
+
+test('a failed turn with reply text keeps the reply text as its result', () => {
+  const { db, source } = setup();
+  const id = 'ses_failed_reply';
+  insertSession(db, { id, time_created: base, time_idle: base + 5 * minute });
+  user(db, id, base + 1 * minute, 'do it');
+  assistant(db, id, base + 2 * minute, { text: 'half done', completed: base + 3 * minute });
+  idleWith(db, id, base + 4 * minute, { outcome: 'failed', error: { message: 'boom' } });
+
+  syncOpenCodeHistory(source, appDb);
+  const [row] = appDb.listSessionHistory(id);
+  assert.equal(row.finalStatus, 'error');
+  assert.equal(row.resultSummary, 'half done');
+});
+
+test('an interrupted turn stays finished', () => {
+  const { db, source } = setup();
+  const id = 'ses_interrupted';
+  insertSession(db, { id, time_created: base, time_idle: base + 5 * minute });
+  user(db, id, base + 1 * minute, 'do it');
+  assistant(db, id, base + 2 * minute, { text: 'stopped early', completed: base + 3 * minute });
+  idleWith(db, id, base + 4 * minute, { outcome: 'interrupted' });
+
+  syncOpenCodeHistory(source, appDb);
+  const [row] = appDb.listSessionHistory(id);
+  assert.equal(row.finalStatus, 'finished');
+});
+
+test('a row first synced as finished becomes error when the failed idle appears and the session is rescanned', () => {
+  const { db, source } = setup();
+  const id = 'ses_flip';
+  insertSession(db, { id, time_created: base, time_idle: base + 5 * minute });
+  user(db, id, base + 1 * minute, 'do it');
+  assistant(db, id, base + 2 * minute, { text: 'reply', completed: base + 3 * minute });
+  syncOpenCodeHistory(source, appDb);
+  assert.equal(appDb.listSessionHistory(id)[0].finalStatus, 'finished');
+
+  idleWith(db, id, base + 6 * minute, { outcome: 'failed', error: 'late failure' });
+  updateSession(db, id, { time_idle: base + 6 * minute });
+  const sync = syncOpenCodeHistory(source, appDb);
+  const rows = appDb.listSessionHistory(id);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].finalStatus, 'error');
+  assert.equal(rows[0].resultSummary, 'reply');
+  assert.equal(sync.upserted.length, 1);
+});
+
+test('a trailing failed turn of a dead session is recorded as error', () => {
+  const { db, source } = setup();
+  const id = 'ses_trailing_failed';
+  insertSession(db, { id, time_created: base, time_idle: base + 5 * minute });
+  user(db, id, base + 1 * minute, 'do it');
+  assistant(db, id, base + 2 * minute, { finish: 'error' });
+  idleWith(db, id, base + 4 * minute, { outcome: 'failed', error: { message: 'died' } });
+
+  syncOpenCodeHistory(source, appDb);
+  const [row] = appDb.listSessionHistory(id);
+  assert.equal(row.finalStatus, 'error');
+  assert.equal(row.resultSummary, 'died');
+});

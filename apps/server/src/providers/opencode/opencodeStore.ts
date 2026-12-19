@@ -20,6 +20,9 @@ export interface OpenCodeMessage {
   timestamp: number;
   // 助手消息的 time.completed；未完成（仍在生成或被打断）时为空
   completed?: number;
+  // v2 only: the outcome of the `idle` message that closed this message's turn, and its error text.
+  outcome?: 'succeeded' | 'failed' | 'interrupted';
+  error?: string;
 }
 
 export interface OpenCodeStore {
@@ -231,6 +234,20 @@ export function mapV2Session(row: V2SessionRow, now: number = Date.now()): OpenC
   };
 }
 
+const MAX_ERROR_CHARS = 500;
+
+// An `idle` message closes a turn: `{ outcome, time, error? }`. It is not returned as a message (it would hide
+// the completion of the turn), but its outcome is attached to the message before it.
+export function mapV2Idle(row: V2MessageRow): { outcome: NonNullable<OpenCodeMessage['outcome']>; error?: string } | undefined {
+  if (row.type !== 'idle') return undefined;
+  const data = parseJson(row.data);
+  const outcome = KNOWN_OUTCOMES.find((known) => known === data.outcome);
+  if (!outcome) return undefined;
+  const raw = data.error && typeof data.error === 'object' ? (data.error as { message?: unknown }).message : data.error;
+  const error = typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, MAX_ERROR_CHARS) : undefined;
+  return { outcome, error };
+}
+
 // Only user and assistant messages are kept. Other types (idle, system, synthetic, ...)
 // often follow the last assistant message of a turn and would hide its completion from history.
 export function mapV2Message(row: V2MessageRow, partTexts: string[]): OpenCodeMessage | undefined {
@@ -321,6 +338,15 @@ function v2Store(db: DatabaseSync, hasParts: boolean, now: () => number): OpenCo
         const partTexts = hasParts ? loadV2PartTexts(db, sessionId) : new Map<string, string[]>();
         const messages: OpenCodeMessage[] = [];
         for (const row of rows) {
+          const idle = mapV2Idle(row);
+          if (idle) {
+            const last = messages[messages.length - 1];
+            if (last) {
+              last.outcome = idle.outcome;
+              last.error = idle.error;
+            }
+            continue;
+          }
           const message = mapV2Message(row, partTexts.get(row.id) ?? []);
           if (message) messages.push(message);
         }
