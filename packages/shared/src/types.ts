@@ -46,6 +46,13 @@ export interface ApprovalRequest {
   subagentType?: string;
 }
 
+export interface SessionMetrics {
+  responses: number; // samples that contributed to at least one value
+  ttftMs?: number; // mean TTFT, whole ms
+  outTokensPerSec?: number; // total output tokens / total generation time, one decimal
+  approximate: boolean; // true: the web shows the values with a `~` prefix
+}
+
 export interface AgentStatus extends AgentInstance {
   status: AgentState;
   task?: string;
@@ -56,6 +63,7 @@ export interface AgentStatus extends AgentInstance {
   updatedAt: string;
   finishedAt?: string;
   approval?: ApprovalRequest;
+  metrics?: SessionMetrics;
 }
 
 export interface AgentEvent {
