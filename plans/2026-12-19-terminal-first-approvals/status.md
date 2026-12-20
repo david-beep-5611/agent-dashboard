@@ -12,6 +12,7 @@ Updated: 2026-12-19 by planner
 - [x] 6. Instruction cleanup (Q11)
 - [x] 5b. Live harness follow-ups (05b diagnostics, 05b2 trust dialog and spacing)
 - [x] 7. Adversarial fixes (F1 to F4, surviving mutants)
+- [~] 5c. Live acceptance retry on `fix/live-harness-diagnostics` (05b3 agent-frame diagnostics, then one live run)
 
 Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes)
 
