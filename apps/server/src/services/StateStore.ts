@@ -115,6 +115,7 @@ export class StateStore {
     // A later event can show that the terminal answered an open prompt. Close those rows
     // (and release their held hooks) before any new approval of this event is created.
     const resolved = event.provider === 'claude' ? this.applyTerminalAnswers(agent, event) : [];
+    const payload = event.payload as Record<string, unknown>;
 
     let approval: ApprovalRequest | undefined;
     if (event.type === 'approval_requested') {
@@ -131,14 +132,17 @@ export class StateStore {
       this.db.upsertAgent(agent);
     }
     if (resolved.length && agent.status === 'waiting_approval' && !this.hasPendingApproval(agent.id)) {
-      // The event itself does not move the card (a Notification, a SessionEnd), and the
-      // last prompt was answered in the terminal: nothing is waiting any more.
+      // The event itself does not move the card (a Notification, a SubagentStop, a SessionEnd),
+      // and the last prompt was answered in the terminal: nothing is waiting any more. A
+      // session with an open turn is still working; a SessionEnd or no open turn means idle.
+      const stillWorking = this.activeTasks.has(agent.id) &&
+        String(payload.hook_event_name ?? payload.hookEventName ?? '') !== 'SessionEnd';
       agent = {
         ...agent,
-        status: 'idle',
+        status: stillWorking ? 'running' : 'idle',
         currentTool: undefined,
         waitingFor: undefined,
-        activeSince: undefined,
+        activeSince: stillWorking ? agent.activeSince : undefined,
         approval: undefined
       };
       this.agents.set(agent.id, agent);
@@ -148,7 +152,6 @@ export class StateStore {
       this.resolveMatchingProviderApproval(event, 'approved');
     }
 
-    const payload = event.payload as Record<string, unknown>;
     const hasActiveTask = this.activeTasks.has(agent.id);
     // Grok Ctrl+Q emits stop(reason=shutdown) after end_turn; idle_prompt may also
     // flip the agent back to waiting_input. Only record shutdown when a turn is still open.
@@ -367,7 +370,8 @@ export class StateStore {
           sessionId: agent.providerInstanceId,
           subagentId: approval.subagentId,
           toolName: approval.toolName,
-          toolInput: row.tool_input
+          toolInput: row.tool_input,
+          after: approval.createdAt
         });
       }
     });
