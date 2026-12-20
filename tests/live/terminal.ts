@@ -94,6 +94,18 @@ export function describeAgentFrames(frames: Array<{ type: string; payload?: unkn
   return `${prefix}${groups.slice(-AGENT_FRAME_GROUPS).map((g) => `${g.token} x${g.count}`).join(', ')}`;
 }
 
+// One line with the status and resolvedBy of every approval frame that has the
+// given id, in order. It reads only `id`, `status` and `resolvedBy`, so no command
+// text can appear in it.
+export function describeRowHistory(
+  frames: Array<{ id: string; status: string; resolvedBy?: string }>,
+  id: string
+): string {
+  const prefix = 'Frames for this approval (status/resolvedBy, in order): ';
+  const tokens = frames.filter((f) => f.id === id).map((f) => `${f.status}/${f.resolvedBy ?? '-'}`);
+  return `${prefix}${tokens.length === 0 ? 'none' : tokens.join(', ')}`;
+}
+
 export interface TerminalOptions {
   cwd: string;
   command: string;

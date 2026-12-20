@@ -15,7 +15,7 @@ import { startServer, openWs } from '../system/harness.js';
 import type { RunningServer, WsClient } from '../system/harness.js';
 import { claudeArgs, createScratch } from './scratch.js';
 import type { Scratch } from './scratch.js';
-import { ENTER, ESC, describeFailure, newScreenText, squash, startTerminal, trustDialogKeys } from './terminal.js';
+import { ENTER, ESC, describeFailure, describeRowHistory, newScreenText, squash, startTerminal, trustDialogKeys } from './terminal.js';
 import type { Terminal } from './terminal.js';
 
 const LIVE = process.env.AGENT_MONITOR_LIVE === '1';
@@ -107,15 +107,18 @@ describe('live Claude Code', () => {
 
       term.send(ESC);
 
-      const isResolved = (a: ApprovalFrame): boolean => a.id === pending.id && a.status !== 'pending';
-      let resolved = await tryWaitApproval(from, isResolved, 20_000);
+      // Esc kills the held hook, so the row first goes to `expired`. A later event
+      // of the session raises it to `rejected` / `terminal`. Wait for that outcome.
+      const isTerminal = (a: ApprovalFrame): boolean => a.id === pending.id && a.resolvedBy === 'terminal';
+      let resolved = await tryWaitApproval(from, isTerminal, 20_000);
       if (!resolved) {
         // The rejection is seen only at a later event of the session. Cause one.
         await submit(term, 'ok');
-        resolved = await waitApproval(from, isResolved, 60_000);
+        resolved = await waitApproval(from, isTerminal, 60_000);
       }
-      assert.equal(resolved.status, 'rejected');
-      assert.equal(resolved.resolvedBy, 'terminal');
+      const history = describeRowHistory(approvalFrames(from), pending.id);
+      assert.equal(resolved.status, 'rejected', history);
+      assert.equal(resolved.resolvedBy, 'terminal', history);
       assert.equal(fileExists('hello.txt'), false, 'the rejected command must not run');
     });
   });
