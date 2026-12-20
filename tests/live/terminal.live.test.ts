@@ -2,9 +2,42 @@
 // AGENT_MONITOR_LIVE: no Claude, no real home.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DOWN, ENTER, describeAgentFrames, describeFailure, newScreenText, squash, startTerminal, trustDialogKeys } from './terminal.js';
+import { DOWN, ENTER, describeAgentFrames, describeFailure, describeRowHistory, newScreenText, squash, startTerminal, trustDialogKeys } from './terminal.js';
 
 const AGENT_PREFIX = 'Agent frames (status/currentTool, in order): ';
+const ROW_PREFIX = 'Frames for this approval (status/resolvedBy, in order): ';
+
+test('describeRowHistory ignores frames of other ids', () => {
+  const text = describeRowHistory(
+    [{ id: 'a', status: 'pending' }, { id: 'b', status: 'rejected', resolvedBy: 'terminal' }, { id: 'a', status: 'approved', resolvedBy: 'dashboard' }],
+    'a'
+  );
+  assert.equal(text, `${ROW_PREFIX}pending/-, approved/dashboard`);
+});
+
+test('describeRowHistory keeps the order of the frames', () => {
+  const text = describeRowHistory(
+    [{ id: 'a', status: 'pending' }, { id: 'a', status: 'expired' }, { id: 'a', status: 'rejected', resolvedBy: 'terminal' }],
+    'a'
+  );
+  assert.equal(text, `${ROW_PREFIX}pending/-, expired/-, rejected/terminal`);
+});
+
+test('describeRowHistory shows - for a missing resolvedBy', () => {
+  assert.equal(describeRowHistory([{ id: 'a', status: 'expired' }], 'a'), `${ROW_PREFIX}expired/-`);
+});
+
+test('describeRowHistory ends with none when no frame has the id', () => {
+  assert.equal(describeRowHistory([], 'a'), `${ROW_PREFIX}none`);
+  assert.equal(describeRowHistory([{ id: 'b', status: 'pending' }], 'a'), `${ROW_PREFIX}none`);
+});
+
+test('describeRowHistory never shows other fields', () => {
+  const frame = { id: 'a', status: 'pending', command: 'SECRET' } as { id: string; status: string; resolvedBy?: string };
+  const text = describeRowHistory([frame], 'a');
+  assert.ok(!text.includes('SECRET'));
+  assert.equal(text, `${ROW_PREFIX}pending/-`);
+});
 
 function agent(status?: unknown, currentTool?: unknown): { type: string; payload: unknown } {
   const payload: Record<string, unknown> = {};
