@@ -7,6 +7,7 @@ import { commandExists, execFileText } from '../../util/exec.js';
 import { listProcesses, type ProcessRow } from '../../util/ps.js';
 import { stableId } from '../../util/ids.js';
 import { taskStartFromTranscriptFile } from '../../util/claudeTranscript.js';
+import { ClaudeMetricsReader } from '../../util/claudeMetrics.js';
 
 interface ClaudeAgentRow {
   id?: string;
@@ -33,16 +34,20 @@ export class ClaudeProvider implements AgentProvider {
   private cache = new Map<string, AgentStatus>();
   private cliExists: { value: boolean; expiresAt: number } | undefined;
   private cliAgents: { rows: ClaudeAgentRow[] | undefined; expiresAt: number } | undefined;
+  private metricsReader = new ClaudeMetricsReader();
 
   async discover(): Promise<AgentInstance[]> {
     const rows = await this.readAgentRows();
     const now = new Date().toISOString();
     const seen = new Set<string>();
+    const transcriptPaths = new Set<string>();
 
     for (const row of rows) {
       const providerInstanceId = row.id ?? row.sessionId ?? stableId(row.cwd, row.startedAt, row.name);
       const id = stableId(this.type, providerInstanceId);
       seen.add(id);
+      const transcript = claudeTranscriptPath(row);
+      if (transcript) transcriptPaths.add(transcript);
       this.cache.set(id, {
         id,
         provider: this.type,
@@ -56,9 +61,11 @@ export class ClaudeProvider implements AgentProvider {
         waitingFor: row.waitingFor,
         updatedAt: now,
         finishedAt: row.state === 'done' || row.state === 'failed' || row.state === 'stopped' ? now : undefined,
-        metadata: row as Record<string, unknown>
+        metadata: row as Record<string, unknown>,
+        metrics: transcript ? this.metricsReader.read(transcript, Date.now()) : undefined
       });
     }
+    this.metricsReader.retain(transcriptPaths);
 
     for (const [id, agent] of this.cache) {
       if (!seen.has(id) && !['finished', 'error'].includes(agent.status)) {
@@ -153,10 +160,15 @@ function isoTimestamp(value?: string | number): string | undefined {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
 }
 
-function claudeTask(row: ClaudeAgentRow): string | undefined {
+export function claudeTranscriptPath(row: { sessionId?: string; id?: string; cwd?: string }): string | undefined {
   const sessionId = row.sessionId ?? row.id;
   if (!sessionId || !row.cwd) return undefined;
-  const path = join(homedir(), '.claude', 'projects', claudeProjectSlug(row.cwd), `${sessionId}.jsonl`);
+  return join(homedir(), '.claude', 'projects', claudeProjectSlug(row.cwd), `${sessionId}.jsonl`);
+}
+
+function claudeTask(row: ClaudeAgentRow): string | undefined {
+  const path = claudeTranscriptPath(row);
+  if (!path) return undefined;
   return taskStartFromTranscriptFile(path)?.task;
 }
 
