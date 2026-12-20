@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentEvent, AgentStatus, ApprovalRequest, DashboardStats, HistoryProviderFilter, TaskHistory } from '@agent-monitor/shared';
 import { serverConfig } from '../config.js';
+import { subagentOf } from '../util/claudeApproval.js';
 import { cleanTaskText } from '../util/taskText.js';
 
 export class AppDatabase {
@@ -77,6 +78,7 @@ export class AppDatabase {
     this.addColumnIfMissing('task_history', 'provider_instance_id', 'TEXT');
     this.addColumnIfMissing('task_history', 'favorited', 'INTEGER NOT NULL DEFAULT 0');
     this.addColumnIfMissing('task_history', 'favorited_at', 'TEXT');
+    this.addColumnIfMissing('approval_requests', 'resolved_by', 'TEXT');
     this.dedupeCompletionHistory();
     this.db.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_task_history_agent_ended
@@ -156,11 +158,12 @@ export class AppDatabase {
   upsertApproval(approval: ApprovalRequest): void {
     this.db.prepare(`
       INSERT INTO approval_requests (
-        id, agent_id, provider, tool_name, summary, payload_json, status, created_at, resolved_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        id, agent_id, provider, tool_name, summary, payload_json, status, created_at, resolved_at, resolved_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         status = excluded.status,
         resolved_at = excluded.resolved_at,
+        resolved_by = excluded.resolved_by,
         payload_json = excluded.payload_json
     `).run(
       approval.id,
@@ -171,8 +174,30 @@ export class AppDatabase {
       JSON.stringify(approval.payload),
       approval.status,
       approval.createdAt,
-      approval.resolvedAt ?? null
+      approval.resolvedAt ?? null,
+      approval.resolvedBy ?? null
     );
+  }
+
+  getApproval(id: string): ApprovalRequest | undefined {
+    const row = this.db.prepare('SELECT * FROM approval_requests WHERE id = ?').get(id);
+    return row ? rowToApproval(row) : undefined;
+  }
+
+  // Expired Claude rows of one card: the `limit` newest by creation time (and, with
+  // `sinceIso`, created at or after it), returned oldest first.
+  listExpiredApprovals(agentId: string, sinceIso: string | undefined, limit: number): ApprovalRequest[] {
+    const rows = this.db.prepare(`
+      SELECT * FROM (
+        SELECT * FROM approval_requests
+        WHERE agent_id = ? AND provider = 'claude' AND status = 'expired'
+          AND (? IS NULL OR created_at >= ?)
+        ORDER BY created_at DESC, id DESC
+        LIMIT ?
+      )
+      ORDER BY created_at ASC, id ASC
+    `).all(agentId, sinceIso ?? null, sinceIso ?? null, limit);
+    return rows.map(rowToApproval);
   }
 
   insertHistory(row: Omit<TaskHistory, 'id'>): TaskHistory {
@@ -703,17 +728,25 @@ function rowToAgent(row: Record<string, unknown>): AgentStatus {
   };
 }
 
+function isResolvedBy(value: unknown): value is NonNullable<ApprovalRequest['resolvedBy']> {
+  return value === 'dashboard' || value === 'terminal' || value === 'auto-approve';
+}
+
 function rowToApproval(row: Record<string, unknown>): ApprovalRequest {
+  const payload = parseJson(row.payload_json);
+  const subagent = row.provider === 'claude' ? subagentOf(payload) : undefined;
   return {
     id: String(row.id),
     agentId: String(row.agent_id),
     provider: row.provider as ApprovalRequest['provider'],
     toolName: String(row.tool_name),
     summary: String(row.summary),
-    payload: parseJson(row.payload_json),
+    payload,
     status: row.status as ApprovalRequest['status'],
     createdAt: String(row.created_at),
-    resolvedAt: nullableString(row.resolved_at)
+    resolvedAt: nullableString(row.resolved_at),
+    ...(isResolvedBy(row.resolved_by) ? { resolvedBy: row.resolved_by } : {}),
+    ...(subagent ? { subagentId: subagent.id, ...(subagent.type ? { subagentType: subagent.type } : {}) } : {})
   };
 }
 

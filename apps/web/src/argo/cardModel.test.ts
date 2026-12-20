@@ -4,12 +4,14 @@ import type { AgentStatus, ApprovalRequest, DashboardSnapshot, WsMessage } from 
 import {
   applyLiveMessage,
   applyResolvedApproval,
+  approvalRowLabel,
   buildSessionCards,
   cardTone,
   formatElapsed,
   isRecentFinishedClaude,
   normalizeCardAgents,
   providerIconPath,
+  removeApproval,
   statusLabel
 } from './cardModel';
 
@@ -478,4 +480,149 @@ test('for two Claude orphan approvals with the same createdAt the id tie-break p
   assert.equal(forwardQuestion.kind === 'approval' && forwardQuestion.approval.id, 'orphan-a');
   assert.equal(reverseQuestion.kind, 'approval');
   assert.equal(reverseQuestion.kind === 'approval' && reverseQuestion.approval.id, 'orphan-a');
+});
+
+function grok(overrides: Partial<AgentStatus> = {}): AgentStatus {
+  return {
+    id: 'grok-1',
+    provider: 'grok',
+    providerInstanceId: 'grok-session-1',
+    name: 'Grok · repo',
+    status: 'waiting_approval',
+    updatedAt: new Date(nowMs).toISOString(),
+    ...overrides
+  };
+}
+
+function approvalIds(card: { questions: Array<{ kind: string }> } | undefined): string[] {
+  return (card?.questions ?? []).flatMap((question) =>
+    question.kind === 'approval' ? [(question as { approval: ApprovalRequest }).approval.id] : []);
+}
+
+test('buildSessionCards shows the main row and two subagent rows of one Claude agent on one card', () => {
+  const agent = claude({ id: 'claude-1', status: 'waiting_approval' });
+  const main = approval({ id: 'main', createdAt: isoAgo(3000) });
+  const subA = approval({ id: 'sub-a', subagentId: 'sa', subagentType: 'Explore', createdAt: isoAgo(2000) });
+  const subB = approval({ id: 'sub-b', subagentId: 'sb', subagentType: 'Plan', createdAt: isoAgo(1000) });
+
+  const cards = buildSessionCards([agent], [subB, main, subA]);
+
+  assert.equal(cards.length, 1);
+  assert.deepEqual(approvalIds(cards[0]), ['main', 'sub-a', 'sub-b']);
+});
+
+test('buildSessionCards shows only the newest of two Claude rows with the same key', () => {
+  const agent = claude({ id: 'claude-1', status: 'waiting_approval' });
+  const older = approval({ id: 'old', subagentId: 'sa', createdAt: isoAgo(2000) });
+  const newer = approval({ id: 'new', subagentId: 'sa', createdAt: isoAgo(1000) });
+  const mainOld = approval({ id: 'main-old', createdAt: isoAgo(5000) });
+  const mainNew = approval({ id: 'main-new', createdAt: isoAgo(4000) });
+
+  const cards = buildSessionCards([agent], [older, newer, mainOld, mainNew]);
+
+  assert.deepEqual(approvalIds(cards[0]), ['main-new', 'new']);
+});
+
+test('buildSessionCards keeps a Claude orphan row per key and only the newest of each key', () => {
+  const main = approval({ id: 'o-main', agentId: 'orphan', createdAt: isoAgo(3000) });
+  const subOld = approval({ id: 'o-sub-old', agentId: 'orphan', subagentId: 'sa', createdAt: isoAgo(2000) });
+  const subNew = approval({ id: 'o-sub-new', agentId: 'orphan', subagentId: 'sa', createdAt: isoAgo(1000) });
+
+  const cards = buildSessionCards([], [subNew, main, subOld]);
+
+  assert.equal(cards.length, 1);
+  assert.deepEqual(approvalIds(cards[0]), ['o-main', 'o-sub-new']);
+});
+
+test('buildSessionCards hides a Claude row when the agent is no longer waiting for it', () => {
+  const agent = claude({ id: 'claude-1', status: 'running' });
+  const cards = buildSessionCards([agent], [approval({ id: 'stale', subagentId: 'sa' })]);
+  assert.deepEqual(approvalIds(cards[0]), []);
+});
+
+test('buildSessionCards keeps the shared rule for Grok: only the newest row of the agent', () => {
+  const agent = grok();
+  const older = approval({ id: 'g-old', agentId: 'grok-1', provider: 'grok', createdAt: isoAgo(2000) });
+  const newer = approval({ id: 'g-new', agentId: 'grok-1', provider: 'grok', createdAt: isoAgo(1000) });
+
+  const cards = buildSessionCards([agent], [older, newer]);
+
+  assert.deepEqual(approvalIds(cards[0]), ['g-new']);
+});
+
+test('applyResolvedApproval keeps waiting_approval while another pending row of that Claude agent remains', () => {
+  const waiting = claude({ id: 'claude-1', status: 'waiting_approval', currentTool: 'Bash', waitingFor: 'Bash ls' });
+  const first = approval({ id: 'first', createdAt: isoAgo(2000) });
+  const second = approval({ id: 'second', subagentId: 'sa', createdAt: isoAgo(1000) });
+  const current = snapshot([waiting], [first, second]);
+
+  const result = applyResolvedApproval(current, { ...second, status: 'approved', resolvedAt: isoAgo(0) });
+  const agent = result.agents.find((item) => item.id === 'claude-1');
+
+  assert.deepEqual(result.approvals.map((item) => item.id), ['first']);
+  assert.equal(agent?.status, 'waiting_approval');
+  assert.equal(agent?.currentTool, 'Bash');
+  assert.equal(agent?.waitingFor, 'Bash ls');
+  assert.equal(agent?.approval, undefined);
+  assert.equal(agent?.updatedAt, isoAgo(0));
+});
+
+test('applyResolvedApproval gives running or idle when no other pending row of that Claude agent remains', () => {
+  const waiting = claude({ id: 'claude-1', status: 'waiting_approval', currentTool: 'Bash', waitingFor: 'Bash ls' });
+  const other = approval({ id: 'other-agent-row', agentId: 'claude-2' });
+  const only = approval({ id: 'only', subagentId: 'sa' });
+  const current = snapshot([waiting], [only, other]);
+
+  const approved = applyResolvedApproval(current, { ...only, status: 'approved', resolvedAt: isoAgo(0) });
+  assert.equal(approved.agents.find((item) => item.id === 'claude-1')?.status, 'running');
+  const rejected = applyResolvedApproval(current, { ...only, status: 'rejected', resolvedAt: isoAgo(0) });
+  assert.equal(rejected.agents.find((item) => item.id === 'claude-1')?.status, 'idle');
+});
+
+test('applyResolvedApproval is unchanged for Grok even when another row of that agent remains', () => {
+  const waiting = grok({ status: 'waiting_approval' });
+  const first = approval({ id: 'g1', agentId: 'grok-1', provider: 'grok', createdAt: isoAgo(2000) });
+  const second = approval({ id: 'g2', agentId: 'grok-1', provider: 'grok', createdAt: isoAgo(1000) });
+  const current = snapshot([waiting], [first, second]);
+
+  const result = applyResolvedApproval(current, { ...second, status: 'approved', resolvedAt: isoAgo(0) });
+
+  assert.equal(result.agents.find((item) => item.id === 'grok-1')?.status, 'running');
+});
+
+test('approvalRowLabel gives the subagent type, else subagent for an id only, else undefined', () => {
+  assert.equal(approvalRowLabel(approval({ subagentId: 'sa', subagentType: 'builder' })), 'builder');
+  assert.equal(approvalRowLabel(approval({ subagentId: 'sa' })), 'subagent');
+  assert.equal(approvalRowLabel(approval()), undefined);
+  assert.equal(approvalRowLabel(approval({ subagentId: 'sa', subagentType: '' })), 'subagent');
+  assert.equal(approvalRowLabel(approval({ subagentId: '', subagentType: '' })), undefined);
+  assert.equal(approvalRowLabel(approval({ subagentId: 5 as unknown as string })), undefined);
+  assert.equal(approvalRowLabel(approval({ subagentType: 7 as unknown as string })), undefined);
+});
+
+test('an approval question carries label only for subagent rows', () => {
+  const agent = claude({ status: 'waiting_approval' });
+  const main = approval({ id: 'main', createdAt: isoAgo(3000) });
+  const sub = approval({ id: 'sub', subagentId: 'sa', subagentType: 'reviewer', createdAt: isoAgo(2000) });
+  const [card] = buildSessionCards([agent], [main, sub]);
+  const [mainQuestion, subQuestion] = card.questions;
+  assert.equal(mainQuestion.kind, 'approval');
+  assert.equal('label' in mainQuestion, false);
+  assert.equal(subQuestion.kind === 'approval' ? subQuestion.label : undefined, 'reviewer');
+});
+
+test('removeApproval removes only the named row and keeps agents untouched', () => {
+  const agent = claude({ status: 'waiting_approval' });
+  const one = approval({ id: 'one' });
+  const two = approval({ id: 'two', subagentId: 'sa' });
+  const before = snapshot([agent], [one, two]);
+  const after = removeApproval(before, 'one');
+  assert.deepEqual(after.approvals.map((item) => item.id), ['two']);
+  assert.equal(after.agents, before.agents);
+  assert.equal(before.approvals.length, 2);
+});
+
+test('removeApproval returns the same snapshot object when the id is absent', () => {
+  const before = snapshot([claude()], [approval({ id: 'one' })]);
+  assert.equal(removeApproval(before, 'missing'), before);
 });

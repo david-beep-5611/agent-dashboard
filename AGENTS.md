@@ -44,6 +44,7 @@ This app reads data from the whole machine. These rules apply to every agent:
 
 - Never run `npm run hooks:install` or `npm run hooks:uninstall`. They edit `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.grok/`. Only the user runs them.
 - Never write to the real session stores: `~/.claude/projects/`, `~/.codex/`, `~/.grok/`, the OpenCode database, or this repo's `.agent-monitor/`. Do not run `opencode run` or start a CLI session as a test: both add rows to the real stores.
+- Exception, `npm run test:live` only: it may start real Claude Code sessions, but only in its own scratch project under the OS temp dir, with hooks set only in that project's `.claude/settings.json` (never `~/.claude/settings.json`, never `npm run hooks:install`). After every run it deletes or reverts everything it changed outside the OS temp dir, and only what it created: the scratch project's session folder under `~/.claude/projects/`, and the scratch project's entry in `~/.claude.json`. It removes that one entry and never restores a whole file from a backup, because other Claude sessions write `~/.claude.json` at the same time. An after-run check then fails the run if anything for the scratch path remains. It runs only after the user's explicit go, each time, and is never part of the full check.
 - Read the real stores only when a plan step says so. Report counts and shapes only. Never report message text, prompts or the paths of other projects.
 - Tests always use a temp `AGENT_MONITOR_DATA_DIR` and `AGENT_MONITOR_DISCOVERY=0`, as `tests/system/harness.ts` does.
 - Never read, print or edit `.env`. Use `.env.example` for variable names.
@@ -80,7 +81,6 @@ One plan is built at a time on branch `feat/<topic>`, checked out in the main ch
 
 1. Run `git status --porcelain`. Done when it lists nothing but the new plan folder. Otherwise stop and ask the user.
 2. Run `git switch -c feat/<topic> main`, then `git add plans/<plan> && git commit -m "docs(plans): <topic> plan"`.
-3. Run `ss -ltn 'sport = :8787'`. If it shows a listener, ask the user to stop the running dashboard: its hook forwarder can interrupt agent tool calls. Done when no listener shows.
 
 ### B. Each step NN
 

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { serverConfig } from '../config.js';
 import { StateStore, eventFromHook } from '../services/StateStore.js';
 import { WebSocketHub } from '../ws/WebSocketHub.js';
+import { claudeHookResponse } from './claudeDecision.js';
 
 const publicDir = join(fileURLToPath(new URL('../../../web/dist', import.meta.url)));
 
@@ -189,10 +190,12 @@ export function createRouter(store: StateStore, ws: WebSocketHub) {
         // Tool events arrive many times per second and the incremental agent/approval/
         // history messages below already carry the change. A full snapshot runs several
         // SQL queries, so only rebuild it when stats or the approval list shifted.
-        if (result.completed || result.approval) {
+        if (result.completed || result.approval || result.resolved.length) {
           ws.broadcast({ type: 'snapshot', payload: store.snapshot() });
         }
         ws.broadcast({ type: 'agent', payload: result.agent });
+        // Rows the terminal answered: the card drops them, and their held hooks were released.
+        for (const resolved of result.resolved) ws.broadcast({ type: 'approval', payload: resolved });
         if (result.approval) ws.broadcast({ type: 'approval', payload: result.approval });
         if (result.history) ws.broadcast({ type: 'history', payload: result.history });
         if (approvalPromise && result.approval) {
@@ -211,7 +214,7 @@ export function createRouter(store: StateStore, ws: WebSocketHub) {
           const decisionStatus = toDecisionStatus(approval?.status);
           json(res, provider === 'grok'
             ? grokPermissionDecision(decisionStatus)
-            : claudePermissionDecision(decisionStatus));
+            : claudeHookResponse(approval));
           return;
         }
         json(res, { ok: true });
@@ -230,7 +233,8 @@ export function createRouter(store: StateStore, ws: WebSocketHub) {
           json(res, { error: 'invalid approval action' }, 400);
           return;
         }
-        const approval = store.resolveApproval(id, action === 'approve' ? 'approved' : 'rejected');
+        const resolvedBy = url.searchParams.get('by') === 'auto-approve' ? 'auto-approve' : 'dashboard';
+        const approval = store.resolveApproval(id, action === 'approve' ? 'approved' : 'rejected', resolvedBy);
         if (!approval) {
           json(res, { error: 'approval not found' }, 404);
           return;
@@ -318,21 +322,6 @@ function isPermissionRequest(body: Record<string, unknown>): boolean {
 
 function isGrokPreToolUse(body: Record<string, unknown>): boolean {
   return String(body.hook_event_name ?? body.hookEventName ?? body.type ?? '') === 'pre_tool_use';
-}
-
-function claudePermissionDecision(status: ApprovalStatus): Record<string, unknown> {
-  const behavior = status === 'approved' ? 'allow' : 'deny';
-  const decision: Record<string, unknown> = { behavior };
-  if (behavior === 'deny') {
-    decision.message = status === 'expired' ? 'Approval timed out in Agent Monitor' : 'Rejected in Agent Monitor';
-    decision.interrupt = true;
-  }
-  return {
-    hookSpecificOutput: {
-      hookEventName: 'PermissionRequest',
-      decision
-    }
-  };
 }
 
 // Grok's PreToolUse hook gates a tool via a top-level decision object on stdout;
