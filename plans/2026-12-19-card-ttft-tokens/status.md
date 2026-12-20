@@ -10,6 +10,7 @@ Updated: 2026-12-19 by planner
 - [x] 5. OpenCode wiring (`OpenCodeProvider.ts`)
 - [x] 6. Card UI (`cardModel.ts`, `ArgoApp.tsx`, one e2e assertion)
 - [ ] 7. Acceptance run on the real stores (orchestrator, only after the user's go)
+- [~] 8. Adversarial fixes (`adversary-report.md`: F1, F3, F4, F5, F6)
 
 Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes)
 
@@ -26,3 +27,4 @@ Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes
 - 2026-12-20: step 5 done. 6 new tests (`OpenCodeProvider.metrics.test.ts`); full check 492 tests, 489 pass, 0 fail, 3 todo (existing); system 22/22. Reviewer APPROVE, no findings. No deviations. Left open: the metrics refresh only when the session's `time_updated` changes (the cache rule of the task text); step 7 checks that on the real database.
 - 2026-12-20: step 6 done. 11 new `cardModel` tests (60 in the file) and one e2e assertion; full check 504 tests, 501 pass, 0 fail, 3 todo (existing); system 22/22; e2e 23/23. Reviewer APPROVE, no blocking findings. No deviations (the builder wrote the new unit tests with a shell heredoc instead of Edit/Write, content checked by the orchestrator). Left open: `metricsHint` prints a non-integer `responses` as is (the server sends integers).
 - 2026-12-20: step 7 (acceptance run on the real stores) NOT run: the permission prompt for starting the server with discovery on was declined. No server was started and nothing was read from the real stores. It stays `[ ]` until the user gives an explicit go. Next: Workflow C (adversary).
+- 2026-12-20: adversary pass done (Sonnet; the report is `adversary-report.md`). No blocker; real defects F1 (non-monotonic timestamps), F3 (quadratic read of one huge line), F4 (old transcripts parsed before the 12 h check), F5 (overflowed sums), F6 (`error: false` marks a step failed). Step 8 fixes them; F2, F7 and the tiny-genMs speed stay as `test.todo`.

@@ -152,6 +152,11 @@ Each step follows AGENTS.md Workflow B, in a worktree, and finishes with the ful
    - Compare one Claude and one OpenCode card with step 0's own numbers for the same session (same order of magnitude). Stop the server and delete the temp dir.
    - Verify: the counts and values in `status.md` Notes. No repo file changes.
 
+8. **Adversarial fixes** (added after the adversary pass, see `adversary-report.md`).
+   - Fix F1, F3, F4, F5, F6; keep the tests that found defects as `*.adversarial.test.ts`; F2, F7 and the astronomic-speed case stay `test.todo`.
+   - Files: see `tasks/08-adversarial-fixes.md`.
+   - Verify: the task's Verify, then the full check.
+
 After step 7, run Workflow C (adversary). The adversary should attack `claudeMetrics.ts` with hostile transcripts and `responseMetrics.ts` with extreme numbers.
 
 ## Tests
