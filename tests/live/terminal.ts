@@ -51,9 +51,10 @@ const FAILURE_SCREEN_CHARS = 2000;
 // the end of the terminal screen, the WebSocket frame types seen, and the scratch dir.
 export function describeFailure(
   screen: string,
-  frames: Array<{ type: string }>,
+  frames: Array<{ type: string; payload?: unknown }>,
   dir: string,
-  hasSettings: boolean
+  hasSettings: boolean,
+  helloExists?: boolean
 ): string {
   const counts = new Map<string, number>();
   for (const frame of frames) counts.set(frame.type, (counts.get(frame.type) ?? 0) + 1);
@@ -64,8 +65,33 @@ export function describeFailure(
     tail,
     `Hook frames since the start of this scenario: ${frames.length}${types ? ` (${types})` : ''}`,
     `Scratch dir: ${dir}`,
-    `Scratch dir .claude/settings.json exists: ${hasSettings ? 'yes' : 'no'}`
+    `Scratch dir .claude/settings.json exists: ${hasSettings ? 'yes' : 'no'}`,
+    describeAgentFrames(frames),
+    ...(helloExists === undefined ? [] : [`hello.txt exists: ${helloExists ? 'yes' : 'no'}`])
   ].join('\n');
+}
+
+const AGENT_FRAME_GROUPS = 30;
+
+// One line that shows how the card's status and current tool moved, from the
+// `agent` frames only. It reads just `status` and `currentTool`, so no prompt or
+// message text can appear in it.
+export function describeAgentFrames(frames: Array<{ type: string; payload?: unknown }>): string {
+  const prefix = 'Agent frames (status/currentTool, in order): ';
+  const groups: Array<{ token: string; count: number }> = [];
+  for (const frame of frames) {
+    if (frame.type !== 'agent') continue;
+    const payload = frame.payload;
+    const fields = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+    const status = typeof fields.status === 'string' ? fields.status : '-';
+    const tool = typeof fields.currentTool === 'string' ? fields.currentTool : '-';
+    const token = `${status}/${tool}`;
+    const last = groups.at(-1);
+    if (last && last.token === token) last.count += 1;
+    else groups.push({ token, count: 1 });
+  }
+  if (groups.length === 0) return `${prefix}none`;
+  return `${prefix}${groups.slice(-AGENT_FRAME_GROUPS).map((g) => `${g.token} x${g.count}`).join(', ')}`;
 }
 
 export interface TerminalOptions {

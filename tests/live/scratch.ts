@@ -35,6 +35,12 @@ const PROBE_AGENT = [
   ''
 ].join('\n');
 
+// The arguments that start Claude in the scratch project. The permission mode is
+// explicit so that the run does not depend on the user's own default mode.
+export function claudeArgs(): string[] {
+  return ['--model', 'haiku', '--setting-sources', 'project,local', '--permission-mode', 'default'];
+}
+
 export interface Scratch {
   dir: string;
   id: string;
