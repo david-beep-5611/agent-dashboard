@@ -41,6 +41,27 @@ export function claudeArgs(): string[] {
   return ['--model', 'haiku', '--setting-sources', 'project,local', '--permission-mode', 'default'];
 }
 
+export const HOOK_LOG_NAME = 'hook-events.log';
+
+// A shell command for a hook that appends `<epoch ms> <hook_event_name>` to
+// `logFile`. It reads stdin as JSON and writes no other field. It never fails and
+// prints nothing. The script sits inside double quotes for the shell and inside a
+// JSON string in settings.json, so it uses single quotes and no `$`, backtick or
+// backslash.
+export function hookLogCommand(logFile: string): string {
+  const script = [
+    "let s='';",
+    "process.stdin.on('error',()=>{});",
+    "process.stdin.on('data',c=>{s+=c});",
+    "process.stdin.on('end',()=>{try{",
+    'const n=JSON.parse(s).hook_event_name;',
+    "const ok=typeof n==='string'&&n.length>0&&!/[^A-Za-z]/.test(n);",
+    "require('fs').appendFileSync(process.argv[1],Date.now()+' '+(ok?n:'?')+String.fromCharCode(10))",
+    '}catch(e){}})'
+  ].join('');
+  return `node -e "${script}" "${logFile}"`;
+}
+
 export interface Scratch {
   dir: string;
   id: string;
@@ -68,10 +89,12 @@ export async function createScratch(opts: CreateScratchOptions): Promise<Scratch
   const command = `node "${forwarder}" claude "${opts.forwarderUrl}"`;
   const hooks: Record<string, unknown> = {};
   for (const event of HOOK_EVENTS) {
-    hooks[event] = [{
-      matcher: '*',
-      hooks: [{ type: 'command', command, timeout: event === 'PermissionRequest' ? 600 : 5 }]
-    }];
+    const entries: unknown[] = [{ type: 'command', command, timeout: event === 'PermissionRequest' ? 600 : 5 }];
+    // Every event except PermissionRequest also logs its name, for the failure report.
+    if (event !== 'PermissionRequest') {
+      entries.push({ type: 'command', command: hookLogCommand(path.join(dir, HOOK_LOG_NAME)), timeout: 5 });
+    }
+    hooks[event] = [{ matcher: '*', hooks: entries }];
   }
   fs.mkdirSync(path.join(dir, '.claude', 'agents'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), `${JSON.stringify({ hooks }, null, 2)}\n`);

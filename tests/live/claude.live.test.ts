@@ -13,7 +13,7 @@ import path from 'node:path';
 import type { WsMessage } from '@agent-monitor/shared';
 import { startServer, openWs } from '../system/harness.js';
 import type { RunningServer, WsClient } from '../system/harness.js';
-import { claudeArgs, createScratch } from './scratch.js';
+import { HOOK_LOG_NAME, claudeArgs, createScratch } from './scratch.js';
 import type { Scratch } from './scratch.js';
 import { ENTER, ESC, describeFailure, describeRowHistory, newScreenText, squash, startTerminal, trustDialogKeys } from './terminal.js';
 import type { Terminal } from './terminal.js';
@@ -21,6 +21,8 @@ import type { Terminal } from './terminal.js';
 const LIVE = process.env.AGENT_MONITOR_LIVE === '1';
 const SKIP = LIVE ? false : 'set AGENT_MONITOR_LIVE=1 to run the live Claude tests (npm run test:live)';
 const SCENARIO_TIMEOUT_MS = 120_000;
+// L3 waits up to 100 s for the idle Notification after Esc, on top of its set-up.
+const L3_TIMEOUT_MS = 200_000;
 const PERMISSION_PROMPT = /Do\s*you\s*want\s*to\s*proceed|permission/i;
 const TOUCH_PROMPT = 'Run this exact command with the Bash tool and nothing else: touch hello.txt';
 
@@ -99,7 +101,7 @@ describe('live Claude Code', () => {
     });
   });
 
-  test('L3: Esc at the prompt is detected as a terminal rejection', { skip: SKIP, timeout: SCENARIO_TIMEOUT_MS }, async () => {
+  test('L3: Esc at the prompt is detected as a terminal rejection', { skip: SKIP, timeout: L3_TIMEOUT_MS }, async () => {
     await withClaude(async (term, from) => {
       await submit(term, TOUCH_PROMPT);
       const pending = await waitApproval(from, (a) => a.status === 'pending' && a.toolName === 'Bash' && !a.subagentId);
@@ -108,14 +110,12 @@ describe('live Claude Code', () => {
       term.send(ESC);
 
       // Esc kills the held hook, so the row first goes to `expired`. A later event
-      // of the session raises it to `rejected` / `terminal`. Wait for that outcome.
+      // of the same turn raises it to `rejected` / `terminal`. Do not send a new
+      // prompt: it would start a new turn, and by the plan's open question 1b an
+      // expired row of an older turn is no longer raised. The idle `Notification`
+      // of the same turn (about 60 s after Esc) is what is awaited.
       const isTerminal = (a: ApprovalFrame): boolean => a.id === pending.id && a.resolvedBy === 'terminal';
-      let resolved = await tryWaitApproval(from, isTerminal, 20_000);
-      if (!resolved) {
-        // The rejection is seen only at a later event of the session. Cause one.
-        await submit(term, 'ok');
-        resolved = await waitApproval(from, isTerminal, 60_000);
-      }
+      const resolved = await waitApproval(from, isTerminal, 100_000);
       const history = describeRowHistory(approvalFrames(from), pending.id);
       assert.equal(resolved.status, 'rejected', history);
       assert.equal(resolved.resolvedBy, 'terminal', history);
@@ -177,6 +177,7 @@ async function waitUntil(fn: () => boolean, timeoutMs: number, what: string): Pr
 async function withClaude(body: (term: Terminal, from: number) => Promise<void>): Promise<void> {
   const dir = liveScratch().dir;
   fs.rmSync(path.join(dir, 'hello.txt'), { force: true });
+  fs.rmSync(path.join(dir, HOOK_LOG_NAME), { force: true });
   const from = liveWs().messages.length;
 
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -196,7 +197,13 @@ async function withClaude(body: (term: Terminal, from: number) => Promise<void>)
     const original = error instanceof Error ? error.message : String(error);
     const hasSettings = fs.existsSync(path.join(dir, '.claude', 'settings.json'));
     const helloExists = fileExists('hello.txt');
-    const block = describeFailure(term.screen(), liveWs().messages.slice(from), dir, hasSettings, helloExists);
+    let hookLog: string | undefined;
+    try {
+      hookLog = fs.readFileSync(path.join(dir, HOOK_LOG_NAME), 'utf8');
+    } catch {
+      hookLog = undefined;
+    }
+    const block = describeFailure(term.screen(), liveWs().messages.slice(from), dir, hasSettings, helloExists, hookLog);
     throw new Error(`${original}\n${block}`, { cause: error });
   } finally {
     await term.stop();

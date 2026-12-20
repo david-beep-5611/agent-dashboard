@@ -54,7 +54,8 @@ export function describeFailure(
   frames: Array<{ type: string; payload?: unknown }>,
   dir: string,
   hasSettings: boolean,
-  helloExists?: boolean
+  helloExists?: boolean,
+  hookLog?: string
 ): string {
   const counts = new Map<string, number>();
   for (const frame of frames) counts.set(frame.type, (counts.get(frame.type) ?? 0) + 1);
@@ -67,8 +68,26 @@ export function describeFailure(
     `Scratch dir: ${dir}`,
     `Scratch dir .claude/settings.json exists: ${hasSettings ? 'yes' : 'no'}`,
     describeAgentFrames(frames),
-    ...(helloExists === undefined ? [] : [`hello.txt exists: ${helloExists ? 'yes' : 'no'}`])
+    ...(helloExists === undefined ? [] : [`hello.txt exists: ${helloExists ? 'yes' : 'no'}`]),
+    describeHookEvents(hookLog)
   ].join('\n');
+}
+
+const HOOK_EVENT_LIMIT = 40;
+
+// One line with the hook event names that Claude sent, from the scratch project's
+// hook log (lines `<epoch ms> <name>`). Shows only names and the seconds after the
+// first event, so no prompt or message text can appear in it.
+export function describeHookEvents(logText: string | undefined): string {
+  const prefix = 'Hook events (seconds after the first, name): ';
+  const events: Array<{ at: number; name: string }> = [];
+  for (const line of (logText ?? '').split('\n')) {
+    const match = /^(\d+) (\S+)$/.exec(line);
+    if (match) events.push({ at: Number(match[1]), name: match[2] });
+  }
+  if (events.length === 0) return `${prefix}none`;
+  const first = events[0].at;
+  return `${prefix}${events.slice(-HOOK_EVENT_LIMIT).map((e) => `+${((e.at - first) / 1000).toFixed(1)}s ${e.name}`).join(', ')}`;
 }
 
 const AGENT_FRAME_GROUPS = 30;
