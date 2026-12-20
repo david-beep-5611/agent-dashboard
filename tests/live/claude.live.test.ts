@@ -13,7 +13,7 @@ import path from 'node:path';
 import type { WsMessage } from '@agent-monitor/shared';
 import { startServer, openWs } from '../system/harness.js';
 import type { RunningServer, WsClient } from '../system/harness.js';
-import { createScratch } from './scratch.js';
+import { claudeArgs, createScratch } from './scratch.js';
 import type { Scratch } from './scratch.js';
 import { ENTER, ESC, describeFailure, newScreenText, squash, startTerminal, trustDialogKeys } from './terminal.js';
 import type { Terminal } from './terminal.js';
@@ -182,7 +182,7 @@ async function withClaude(body: (term: Terminal, from: number) => Promise<void>)
   const term = startTerminal({
     cwd: dir,
     command: 'claude',
-    args: ['--model', 'haiku', '--setting-sources', 'project,local'],
+    args: claudeArgs(),
     env
   });
   terminal = term;
@@ -192,7 +192,8 @@ async function withClaude(body: (term: Terminal, from: number) => Promise<void>)
   } catch (error) {
     const original = error instanceof Error ? error.message : String(error);
     const hasSettings = fs.existsSync(path.join(dir, '.claude', 'settings.json'));
-    const block = describeFailure(term.screen(), liveWs().messages.slice(from), dir, hasSettings);
+    const helloExists = fileExists('hello.txt');
+    const block = describeFailure(term.screen(), liveWs().messages.slice(from), dir, hasSettings, helloExists);
     throw new Error(`${original}\n${block}`, { cause: error });
   } finally {
     await term.stop();

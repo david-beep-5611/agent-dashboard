@@ -2,7 +2,88 @@
 // AGENT_MONITOR_LIVE: no Claude, no real home.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DOWN, ENTER, describeFailure, newScreenText, squash, startTerminal, trustDialogKeys } from './terminal.js';
+import { DOWN, ENTER, describeAgentFrames, describeFailure, newScreenText, squash, startTerminal, trustDialogKeys } from './terminal.js';
+
+const AGENT_PREFIX = 'Agent frames (status/currentTool, in order): ';
+
+function agent(status?: unknown, currentTool?: unknown): { type: string; payload: unknown } {
+  const payload: Record<string, unknown> = {};
+  if (status !== undefined) payload.status = status;
+  if (currentTool !== undefined) payload.currentTool = currentTool;
+  return { type: 'agent', payload };
+}
+
+test('describeAgentFrames says none when there are no frames or no agent frames', () => {
+  assert.equal(describeAgentFrames([]), `${AGENT_PREFIX}none`);
+  assert.equal(describeAgentFrames([{ type: 'snapshot' }, { type: 'approval', payload: { status: 'pending' } }]), `${AGENT_PREFIX}none`);
+});
+
+test('describeAgentFrames ignores frames that are not agent frames', () => {
+  const text = describeAgentFrames([
+    agent('running', 'Bash'),
+    { type: 'approval', payload: { status: 'pending', currentTool: 'Edit' } },
+    agent('running', 'Bash')
+  ]);
+  assert.equal(text, `${AGENT_PREFIX}running/Bash x2`);
+});
+
+test('describeAgentFrames collapses consecutive equal tokens and starts a new group after a different one', () => {
+  const text = describeAgentFrames([
+    agent('running', 'Bash'), agent('running', 'Bash'), agent('waiting_approval', 'Bash'),
+    agent('running', 'Bash'), agent('idle', 'Read')
+  ]);
+  assert.equal(text, `${AGENT_PREFIX}running/Bash x2, waiting_approval/Bash x1, running/Bash x1, idle/Read x1`);
+});
+
+test('describeAgentFrames shows - for a missing currentTool', () => {
+  assert.equal(describeAgentFrames([agent('running')]), `${AGENT_PREFIX}running/- x1`);
+});
+
+test('describeAgentFrames reads odd payloads defensively', () => {
+  const text = describeAgentFrames([
+    { type: 'agent' },
+    { type: 'agent', payload: 'text' },
+    { type: 'agent', payload: null },
+    { type: 'agent', payload: 42 },
+    { type: 'agent', payload: { status: 5, currentTool: { name: 'Bash' } } }
+  ]);
+  assert.equal(text, `${AGENT_PREFIX}-/- x5`);
+});
+
+test('describeAgentFrames keeps only the last 30 groups', () => {
+  const frames = Array.from({ length: 40 }, (_, i) => agent(i % 2 === 0 ? 'running' : 'idle', `T${i}`));
+  const text = describeAgentFrames(frames);
+  const groups = text.slice(AGENT_PREFIX.length).split(', ');
+  assert.equal(groups.length, 30);
+  assert.equal(groups[0], 'running/T10 x1');
+  assert.equal(groups[29], 'idle/T39 x1');
+  assert.ok(!text.includes('T9 '), 'older groups are dropped');
+});
+
+test('describeAgentFrames never shows other payload fields', () => {
+  const text = describeAgentFrames([
+    { type: 'agent', payload: { status: 'running', currentTool: 'Bash', lastMessage: 'SECRET', prompt: 'SECRET' } }
+  ]);
+  assert.ok(!text.includes('SECRET'));
+  assert.equal(text, `${AGENT_PREFIX}running/Bash x1`);
+});
+
+test('describeFailure states whether hello.txt exists when told', () => {
+  assert.match(describeFailure('', [], '/tmp/scratch', true, true), /hello\.txt exists: yes/);
+  assert.match(describeFailure('', [], '/tmp/scratch', true, false), /hello\.txt exists: no/);
+});
+
+test('describeFailure has no hello.txt line without the fifth argument', () => {
+  assert.ok(!describeFailure('', [], '/tmp/scratch', true).includes('hello.txt'));
+});
+
+test('describeFailure appends the agent-frame line after the existing lines', () => {
+  const text = describeFailure('', [agent('running', 'Bash')], '/tmp/scratch', true, false);
+  const lines = text.split('\n');
+  assert.equal(lines.at(-3), 'Scratch dir .claude/settings.json exists: yes');
+  assert.equal(lines.at(-2), `${AGENT_PREFIX}running/Bash x1`);
+  assert.equal(lines.at(-1), 'hello.txt exists: no');
+});
 
 test('describeFailure keeps only the last 2000 characters of the screen', () => {
   const screen = `HEAD${'x'.repeat(1990)}${'y'.repeat(10)}`;

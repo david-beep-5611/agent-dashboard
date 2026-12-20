@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createScratch, encodeProjectPath, removeProjectEntry } from './scratch.js';
+import { claudeArgs, createScratch, encodeProjectPath, removeProjectEntry } from './scratch.js';
 import { ESC, ENTER, startTerminal, stripAnsi } from './terminal.js';
 
 const repoRoot = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
@@ -37,6 +37,14 @@ test('encodeProjectPath replaces every non-alphanumeric character with a dash', 
   assert.equal(encodeProjectPath('/home/x/y'), '-home-x-y');
   assert.equal(encodeProjectPath('/tmp/agent-monitor-live-a1B2c3'), '-tmp-agent-monitor-live-a1B2c3');
   assert.equal(encodeProjectPath('/a b/c_d.e'), '-a-b-c-d-e');
+});
+
+// ---- claudeArgs --------------------------------------------------------
+
+test('claudeArgs starts Claude on haiku with project settings and the default permission mode', () => {
+  const args = claudeArgs();
+  assert.deepEqual(args, ['--model', 'haiku', '--setting-sources', 'project,local', '--permission-mode', 'default']);
+  assert.equal(args[args.indexOf('--permission-mode') + 1], 'default');
 });
 
 // ---- createScratch -----------------------------------------------------
