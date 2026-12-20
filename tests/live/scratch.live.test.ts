@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createScratch, encodeProjectPath, removeProjectEntry } from './scratch.js';
+import { spawnSync } from 'node:child_process';
+import { HOOK_LOG_NAME, claudeArgs, createScratch, encodeProjectPath, hookLogCommand, removeProjectEntry } from './scratch.js';
 import { ESC, ENTER, startTerminal, stripAnsi } from './terminal.js';
 
 const repoRoot = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
@@ -39,6 +40,68 @@ test('encodeProjectPath replaces every non-alphanumeric character with a dash', 
   assert.equal(encodeProjectPath('/a b/c_d.e'), '-a-b-c-d-e');
 });
 
+// ---- claudeArgs --------------------------------------------------------
+
+test('claudeArgs starts Claude on haiku with project settings and the default permission mode', () => {
+  const args = claudeArgs();
+  assert.deepEqual(args, ['--model', 'haiku', '--setting-sources', 'project,local', '--permission-mode', 'default']);
+  assert.equal(args[args.indexOf('--permission-mode') + 1], 'default');
+});
+
+// ---- hookLogCommand ----------------------------------------------------
+
+function runLogger(logFile: string, input: string): { status: number | null; stdout: string; stderr: string } {
+  const result = spawnSync('sh', ['-c', hookLogCommand(logFile)], { input, encoding: 'utf8' });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+test('hookLogCommand appends one line with the time and the event name, and nothing else', () => {
+  const dir = tempHome();
+  try {
+    const file = path.join(dir, HOOK_LOG_NAME);
+    const run = runLogger(file, '{"hook_event_name":"Notification","message":"SECRET"}');
+    assert.equal(run.status, 0);
+    assert.equal(run.stdout, '');
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(!text.includes('SECRET'));
+    const lines = text.split('\n').filter((l) => l !== '');
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /^\d+ Notification$/);
+    assert.ok(text.endsWith('\n'));
+
+    runLogger(file, '{"hook_event_name":"Stop"}');
+    const two = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l !== '');
+    assert.equal(two.length, 2);
+    assert.match(two[1], /^\d+ Stop$/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('hookLogCommand exits 0 and prints nothing on bad input, and never logs another name', () => {
+  const dir = tempHome();
+  try {
+    const file = path.join(dir, HOOK_LOG_NAME);
+    for (const input of ['not json', '', '{"hook_event_name":"Bad Name!"}', '{"hook_event_name":5}', '{}']) {
+      const run = runLogger(file, input);
+      assert.equal(run.status, 0, JSON.stringify(input));
+      assert.equal(run.stdout, '', JSON.stringify(input));
+      assert.equal(run.stderr, '', JSON.stringify(input));
+    }
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    for (const line of text.split('\n').filter((l) => l !== '')) {
+      assert.match(line, /^\d+ \?$/);
+    }
+    assert.ok(!text.includes('Bad'));
+    // An unwritable log file does not make the hook fail.
+    const unwritable = runLogger(path.join(dir, 'missing-dir', HOOK_LOG_NAME), '{"hook_event_name":"Stop"}');
+    assert.equal(unwritable.status, 0);
+    assert.equal(unwritable.stdout, '');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // ---- createScratch -----------------------------------------------------
 
 test('createScratch writes the project settings, the probe agent and returns the id', async () => {
@@ -58,13 +121,23 @@ test('createScratch writes the project settings, the probe agent and returns the
       assert.equal(settings.hooks[event].length, 1, event);
       const entry = settings.hooks[event][0];
       assert.equal(entry.matcher, '*', event);
-      assert.equal(entry.hooks.length, 1, event);
       assert.deepEqual(entry.hooks[0], {
         type: 'command',
         command: `node "${forwarder}" claude "${FORWARDER_URL}"`,
         timeout: event === 'PermissionRequest' ? 600 : 5
       }, event);
+      if (event === 'PermissionRequest') {
+        assert.equal(entry.hooks.length, 1, event);
+      } else {
+        assert.equal(entry.hooks.length, 2, event);
+        assert.deepEqual(entry.hooks[1], {
+          type: 'command',
+          command: hookLogCommand(path.join(scratch.dir, HOOK_LOG_NAME)),
+          timeout: 5
+        }, event);
+      }
     }
+    assert.equal(HOOK_LOG_NAME, 'hook-events.log');
     assert.ok(fs.existsSync(forwarder), 'the forwarder path in the settings must exist');
 
     const probe = fs.readFileSync(path.join(scratch.dir, '.claude', 'agents', 'probe.md'), 'utf8');

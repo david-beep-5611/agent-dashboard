@@ -51,9 +51,11 @@ const FAILURE_SCREEN_CHARS = 2000;
 // the end of the terminal screen, the WebSocket frame types seen, and the scratch dir.
 export function describeFailure(
   screen: string,
-  frames: Array<{ type: string }>,
+  frames: Array<{ type: string; payload?: unknown }>,
   dir: string,
-  hasSettings: boolean
+  hasSettings: boolean,
+  helloExists?: boolean,
+  hookLog?: string
 ): string {
   const counts = new Map<string, number>();
   for (const frame of frames) counts.set(frame.type, (counts.get(frame.type) ?? 0) + 1);
@@ -64,8 +66,63 @@ export function describeFailure(
     tail,
     `Hook frames since the start of this scenario: ${frames.length}${types ? ` (${types})` : ''}`,
     `Scratch dir: ${dir}`,
-    `Scratch dir .claude/settings.json exists: ${hasSettings ? 'yes' : 'no'}`
+    `Scratch dir .claude/settings.json exists: ${hasSettings ? 'yes' : 'no'}`,
+    describeAgentFrames(frames),
+    ...(helloExists === undefined ? [] : [`hello.txt exists: ${helloExists ? 'yes' : 'no'}`]),
+    describeHookEvents(hookLog)
   ].join('\n');
+}
+
+const HOOK_EVENT_LIMIT = 40;
+
+// One line with the hook event names that Claude sent, from the scratch project's
+// hook log (lines `<epoch ms> <name>`). Shows only names and the seconds after the
+// first event, so no prompt or message text can appear in it.
+export function describeHookEvents(logText: string | undefined): string {
+  const prefix = 'Hook events (seconds after the first, name): ';
+  const events: Array<{ at: number; name: string }> = [];
+  for (const line of (logText ?? '').split('\n')) {
+    const match = /^(\d+) (\S+)$/.exec(line);
+    if (match) events.push({ at: Number(match[1]), name: match[2] });
+  }
+  if (events.length === 0) return `${prefix}none`;
+  const first = events[0].at;
+  return `${prefix}${events.slice(-HOOK_EVENT_LIMIT).map((e) => `+${((e.at - first) / 1000).toFixed(1)}s ${e.name}`).join(', ')}`;
+}
+
+const AGENT_FRAME_GROUPS = 30;
+
+// One line that shows how the card's status and current tool moved, from the
+// `agent` frames only. It reads just `status` and `currentTool`, so no prompt or
+// message text can appear in it.
+export function describeAgentFrames(frames: Array<{ type: string; payload?: unknown }>): string {
+  const prefix = 'Agent frames (status/currentTool, in order): ';
+  const groups: Array<{ token: string; count: number }> = [];
+  for (const frame of frames) {
+    if (frame.type !== 'agent') continue;
+    const payload = frame.payload;
+    const fields = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+    const status = typeof fields.status === 'string' ? fields.status : '-';
+    const tool = typeof fields.currentTool === 'string' ? fields.currentTool : '-';
+    const token = `${status}/${tool}`;
+    const last = groups.at(-1);
+    if (last && last.token === token) last.count += 1;
+    else groups.push({ token, count: 1 });
+  }
+  if (groups.length === 0) return `${prefix}none`;
+  return `${prefix}${groups.slice(-AGENT_FRAME_GROUPS).map((g) => `${g.token} x${g.count}`).join(', ')}`;
+}
+
+// One line with the status and resolvedBy of every approval frame that has the
+// given id, in order. It reads only `id`, `status` and `resolvedBy`, so no command
+// text can appear in it.
+export function describeRowHistory(
+  frames: Array<{ id: string; status: string; resolvedBy?: string }>,
+  id: string
+): string {
+  const prefix = 'Frames for this approval (status/resolvedBy, in order): ';
+  const tokens = frames.filter((f) => f.id === id).map((f) => `${f.status}/${f.resolvedBy ?? '-'}`);
+  return `${prefix}${tokens.length === 0 ? 'none' : tokens.join(', ')}`;
 }
 
 export interface TerminalOptions {
