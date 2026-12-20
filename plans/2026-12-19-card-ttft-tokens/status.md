@@ -7,8 +7,8 @@ Updated: 2026-12-19 by planner
 - [x] 2. Claude incremental reader (`jsonlTail.ts`, `claudeMetrics.ts`)
 - [x] 3. Claude wiring (`ClaudeProvider.ts`, `StateStore.upsertDiscovered`)
 - [x] 4. OpenCode store and metrics function (`opencodeStore.ts`, `opencodeMetrics.ts`)
-- [~] 5. OpenCode wiring (`OpenCodeProvider.ts`)
-- [ ] 6. Card UI (`cardModel.ts`, `ArgoApp.tsx`, one e2e assertion)
+- [x] 5. OpenCode wiring (`OpenCodeProvider.ts`)
+- [~] 6. Card UI (`cardModel.ts`, `ArgoApp.tsx`, one e2e assertion)
 - [ ] 7. Acceptance run on the real stores (orchestrator, only after the user's go)
 
 Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes)
@@ -23,3 +23,4 @@ Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes
 - 2026-12-20: step 2 done. 29 new tests (8 `jsonlTail`, 21 `claudeMetrics`); full check 454 tests, 451 pass, 0 fail, 3 todo (existing); system 22/22. Reviewer APPROVE, no blocking findings. No deviations. Builder choices: `maxBytes` stops only after one line was consumed; `reachedEnd` is true with an incomplete last line pending. Left open: the eviction of the bounded maps is not exercised by a test (the bounds test only checks nothing is lost).
 - 2026-12-20: step 3 done. 8 new tests (4 provider wiring, 4 StateStore); full check 462 tests, 459 pass, 0 fail, 3 todo (existing); system 22/22. Reviewer APPROVE, no findings. No deviations. Left open: the provider test checks a correct result after an append and a 2 MB file, not the number of bytes read.
 - 2026-12-20: step 4 done. 24 new tests (8 in `opencodeStore.test.ts`, 16 in `opencodeMetrics.test.ts`); full check 486 tests, 483 pass, 0 fail, 3 todo (existing); system 22/22. Reviewer APPROVE, no findings. Deviation: the task text said 20 tok/s for 160 tokens over 10 s; the right value is 16, the builder asserted 16 and the task file was corrected. Left open: an ISO string time that parses to 0 or before 1970 is accepted as a time (real data are numbers, no test covers it).
+- 2026-12-20: step 5 done. 6 new tests (`OpenCodeProvider.metrics.test.ts`); full check 492 tests, 489 pass, 0 fail, 3 todo (existing); system 22/22. Reviewer APPROVE, no findings. No deviations. Left open: the metrics refresh only when the session's `time_updated` changes (the cache rule of the task text); step 7 checks that on the real database.
