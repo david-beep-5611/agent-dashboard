@@ -723,3 +723,92 @@ test('v2 a later idle overwrites an earlier outcome on the same message', () => 
   assert.equal(message.outcome, 'succeeded');
   assert.equal(message.error, undefined);
 });
+
+// ---- v2 response timing and tokens ----
+
+function v2Assistant(data: unknown): ReturnType<ReturnType<typeof openCodeStore>['messages']>[number] {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Message(db, 'm1', 'ses_r', 'assistant', 1, 100, data);
+  return openCodeStore(db).messages('ses_r')[0];
+}
+
+test('v2 assistant response is filled from numeric ms times and token counts', () => {
+  const message = v2Assistant({
+    content: [{ type: 'text', text: 'hi' }],
+    time: { created: 1000, firstToken: 3000, streamed: 11000, completed: 12000 },
+    tokens: { output: 100, reasoning: 60 }
+  });
+  assert.deepEqual(message.response, {
+    startedAt: 1000, firstTokenAt: 3000, streamedAt: 11000, completedAt: 12000,
+    outputTokens: 100, reasoningTokens: 60
+  });
+  assert.equal(message.completed, 12000);
+  assert.equal(message.content, 'hi');
+});
+
+test('v2 assistant response converts ISO string times to ms', () => {
+  const message = v2Assistant({
+    time: { created: '2026-01-01T00:00:00.000Z', firstToken: '2026-01-01T00:00:02.000Z', streamed: '2026-01-01T00:00:10.000Z' }
+  });
+  const start = Date.parse('2026-01-01T00:00:00.000Z');
+  assert.deepEqual(message.response, { startedAt: start, firstTokenAt: start + 2000, streamedAt: start + 10_000 });
+});
+
+test('v2 assistant response leaves missing fields undefined', () => {
+  const message = v2Assistant({ time: { created: 1000 }, tokens: { output: 5 } });
+  assert.deepEqual(message.response, { startedAt: 1000, outputTokens: 5 });
+  assert.equal(message.response?.firstTokenAt, undefined);
+  assert.equal(message.response?.reasoningTokens, undefined);
+  assert.equal(message.response?.failed, undefined);
+});
+
+test('v2 assistant with none of the fields has no response key', () => {
+  assert.equal('response' in v2Assistant({ content: [] }), false);
+  assert.equal('response' in v2Assistant({ time: {}, tokens: {} }), false);
+  assert.equal('response' in v2Assistant({ time: 'x', tokens: 5 }), false);
+});
+
+test('v2 assistant response.failed is true for data.error and finish error, undefined otherwise', () => {
+  assert.equal(v2Assistant({ time: { created: 1 }, error: { message: 'boom' } }).response?.failed, true);
+  assert.equal(v2Assistant({ time: { created: 1 }, error: 'boom' }).response?.failed, true);
+  assert.equal(v2Assistant({ time: { created: 1 }, finish: 'error' }).response?.failed, true);
+  assert.equal(v2Assistant({ error: { message: 'boom' } }).response?.failed, true);
+  assert.equal(v2Assistant({ time: { created: 1 }, error: null, finish: 'tool-calls' }).response?.failed, undefined);
+  assert.equal(v2Assistant({ time: { created: 1 } }).response?.failed, undefined);
+});
+
+test('v2 assistant response ignores invalid times', () => {
+  const message = v2Assistant({
+    time: { created: -5, firstToken: 0, streamed: 'not a date', completed: true },
+    tokens: { output: 3 }
+  });
+  assert.deepEqual(message.response, { outputTokens: 3 });
+  const objects = v2Assistant({ time: { created: {}, firstToken: [], streamed: null, completed: NaN }, tokens: { output: 3 } });
+  assert.deepEqual(objects.response, { outputTokens: 3 });
+});
+
+test('v2 assistant response ignores negative and non-number token counts', () => {
+  const message = v2Assistant({ time: { created: 1000 }, tokens: { output: -1, reasoning: '60' } });
+  assert.deepEqual(message.response, { startedAt: 1000 });
+  const nan = v2Assistant({ time: { created: 1000 }, tokens: { output: null, reasoning: {} } });
+  assert.deepEqual(nan.response, { startedAt: 1000 });
+  const zero = v2Assistant({ time: { created: 1000 }, tokens: { output: 0, reasoning: 0 } });
+  assert.deepEqual(zero.response, { startedAt: 1000, outputTokens: 0, reasoningTokens: 0 });
+});
+
+test('v2 user messages and the legacy adapter have no response', () => {
+  const db = inMemoryDb();
+  createV2Schema(db);
+  insertV2Message(db, 'u1', 'ses_r', 'user', 1, 100, { text: 'hi', time: { created: 1000 }, tokens: { output: 3 } });
+  const [user] = openCodeStore(db).messages('ses_r');
+  assert.equal('response' in user, false);
+
+  const legacy = inMemoryDb();
+  createLegacySchema(legacy);
+  legacy.prepare(`INSERT INTO message (id, session_id, time_created, data) VALUES (?, ?, ?, ?)`)
+    .run('m1', 'ses_l', 100, JSON.stringify({ role: 'assistant', time: { created: 1000, completed: 5000 }, tokens: { output: 3 } }));
+  const [old] = openCodeStore(legacy).messages('ses_l');
+  assert.equal(old.completed, 5000);
+  assert.equal('response' in old, false);
+});
