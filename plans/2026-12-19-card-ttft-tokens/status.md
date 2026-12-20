@@ -8,7 +8,7 @@ Updated: 2026-12-19 by planner
 - [x] 3. Claude wiring (`ClaudeProvider.ts`, `StateStore.upsertDiscovered`)
 - [x] 4. OpenCode store and metrics function (`opencodeStore.ts`, `opencodeMetrics.ts`)
 - [x] 5. OpenCode wiring (`OpenCodeProvider.ts`)
-- [~] 6. Card UI (`cardModel.ts`, `ArgoApp.tsx`, one e2e assertion)
+- [x] 6. Card UI (`cardModel.ts`, `ArgoApp.tsx`, one e2e assertion)
 - [ ] 7. Acceptance run on the real stores (orchestrator, only after the user's go)
 
 Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes)
@@ -24,3 +24,4 @@ Legend: [ ] todo, [~] in progress, [x] done and verified, [!] blocked (see Notes
 - 2026-12-20: step 3 done. 8 new tests (4 provider wiring, 4 StateStore); full check 462 tests, 459 pass, 0 fail, 3 todo (existing); system 22/22. Reviewer APPROVE, no findings. No deviations. Left open: the provider test checks a correct result after an append and a 2 MB file, not the number of bytes read.
 - 2026-12-20: step 4 done. 24 new tests (8 in `opencodeStore.test.ts`, 16 in `opencodeMetrics.test.ts`); full check 486 tests, 483 pass, 0 fail, 3 todo (existing); system 22/22. Reviewer APPROVE, no findings. Deviation: the task text said 20 tok/s for 160 tokens over 10 s; the right value is 16, the builder asserted 16 and the task file was corrected. Left open: an ISO string time that parses to 0 or before 1970 is accepted as a time (real data are numbers, no test covers it).
 - 2026-12-20: step 5 done. 6 new tests (`OpenCodeProvider.metrics.test.ts`); full check 492 tests, 489 pass, 0 fail, 3 todo (existing); system 22/22. Reviewer APPROVE, no findings. No deviations. Left open: the metrics refresh only when the session's `time_updated` changes (the cache rule of the task text); step 7 checks that on the real database.
+- 2026-12-20: step 6 done. 11 new `cardModel` tests (60 in the file) and one e2e assertion; full check 504 tests, 501 pass, 0 fail, 3 todo (existing); system 22/22; e2e 23/23. Reviewer APPROVE, no blocking findings. No deviations (the builder wrote the new unit tests with a shell heredoc instead of Edit/Write, content checked by the orchestrator). Left open: `metricsHint` prints a non-integer `responses` as is (the server sends integers).
