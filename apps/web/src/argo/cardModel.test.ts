@@ -8,7 +8,10 @@ import {
   buildSessionCards,
   cardTone,
   formatElapsed,
+  formatOutSpeed,
+  formatTtft,
   isRecentFinishedClaude,
+  metricsHint,
   normalizeCardAgents,
   providerIconPath,
   removeApproval,
@@ -625,4 +628,106 @@ test('removeApproval removes only the named row and keeps agents untouched', () 
 test('removeApproval returns the same snapshot object when the id is absent', () => {
   const before = snapshot([claude()], [approval({ id: 'one' })]);
   assert.equal(removeApproval(before, 'missing'), before);
+});
+
+const malformedMetrics: unknown[] = [undefined, null, [], 'x', 42];
+
+test('formatTtft formats milliseconds, seconds and rounds at the boundaries', () => {
+  assert.equal(formatTtft({ responses: 1, ttftMs: 850, approximate: false }), '850 ms');
+  assert.equal(formatTtft({ responses: 1, ttftMs: 1200, approximate: false }), '1.2 s');
+  assert.equal(formatTtft({ responses: 1, ttftMs: 12000, approximate: false }), '12 s');
+  assert.equal(formatTtft({ responses: 1, ttftMs: 9950, approximate: false }), '10 s');
+  assert.equal(formatTtft({ responses: 1, ttftMs: 0, approximate: false }), '0 ms');
+  assert.equal(formatTtft({ responses: 1, ttftMs: 999.6, approximate: false }), '1.0 s');
+});
+
+test('formatTtft prefixes ~ for approximate values and never for -', () => {
+  assert.equal(formatTtft({ responses: 1, ttftMs: 1200, approximate: true }), '~1.2 s');
+  assert.equal(formatTtft({ responses: 1, approximate: true }), '-');
+});
+
+test('formatTtft gives - for a missing or invalid value and for malformed metrics', () => {
+  assert.equal(formatTtft({ responses: 1, approximate: false }), '-');
+  for (const bad of [NaN, Infinity, -5, '1200']) {
+    assert.equal(formatTtft({ responses: 1, ttftMs: bad, approximate: true }), '-');
+  }
+  for (const bad of malformedMetrics) assert.equal(formatTtft(bad), '-');
+});
+
+test('formatOutSpeed formats one decimal below 100 and whole numbers from 100', () => {
+  assert.equal(formatOutSpeed({ responses: 1, outTokensPerSec: 42.3, approximate: false }), '42.3');
+  assert.equal(formatOutSpeed({ responses: 1, outTokensPerSec: 5, approximate: false }), '5.0');
+  assert.equal(formatOutSpeed({ responses: 1, outTokensPerSec: 120, approximate: false }), '120');
+  assert.equal(formatOutSpeed({ responses: 1, outTokensPerSec: 99.96, approximate: false }), '100');
+});
+
+test('formatOutSpeed prefixes ~ for approximate values and never for -', () => {
+  assert.equal(formatOutSpeed({ responses: 1, outTokensPerSec: 42.3, approximate: true }), '~42.3');
+  assert.equal(formatOutSpeed({ responses: 1, approximate: true }), '-');
+});
+
+test('formatOutSpeed gives - for zero, negative, non-finite, missing and malformed metrics', () => {
+  for (const bad of [0, -1, NaN, Infinity, '42']) {
+    assert.equal(formatOutSpeed({ responses: 1, outTokensPerSec: bad, approximate: false }), '-');
+  }
+  assert.equal(formatOutSpeed({ responses: 1, approximate: false }), '-');
+  for (const bad of malformedMetrics) assert.equal(formatOutSpeed(bad), '-');
+});
+
+test('metricsHint counts responses and explains approximate values', () => {
+  assert.equal(metricsHint({ responses: 1, approximate: false }), 'Mean of 1 response');
+  assert.equal(metricsHint({ responses: 3, approximate: false }), 'Mean of 3 responses');
+  assert.equal(
+    metricsHint({ responses: 3, approximate: true }),
+    "Mean of 3 responses Estimated from the transcript's write times."
+  );
+});
+
+test('metricsHint is undefined without usable metrics', () => {
+  assert.equal(metricsHint({ responses: 0, approximate: false }), undefined);
+  assert.equal(metricsHint({ responses: NaN, approximate: false }), undefined);
+  assert.equal(metricsHint({ approximate: false }), undefined);
+  for (const bad of malformedMetrics) assert.equal(metricsHint(bad), undefined);
+});
+
+test('buildSessionCards fills ttft, outSpeed and metricsHint from agent metrics', () => {
+  const withMetrics = claude({
+    id: 'with',
+    metrics: { responses: 2, ttftMs: 1200, outTokensPerSec: 42.3, approximate: true }
+  });
+  const without = claude({ id: 'without' });
+  const cards = buildSessionCards([withMetrics, without], []);
+  const a = cards.find((card) => card.id === 'with');
+  const b = cards.find((card) => card.id === 'without');
+  assert.equal(a?.ttft, '~1.2 s');
+  assert.equal(a?.outSpeed, '~42.3');
+  assert.equal(a?.metricsHint, "Mean of 2 responses Estimated from the transcript's write times.");
+  assert.equal(b?.ttft, '-');
+  assert.equal(b?.outSpeed, '-');
+  assert.equal(b?.metricsHint, undefined);
+});
+
+test('buildSessionCards gives an orphan approval card - and no hint', () => {
+  const [card] = buildSessionCards([], [approval({ agentId: 'gone', provider: 'codex' })]);
+  assert.equal(card.id, 'approval:gone');
+  assert.equal(card.ttft, '-');
+  assert.equal(card.outSpeed, '-');
+  assert.equal(card.metricsHint, undefined);
+});
+
+test('applyLiveMessage keeps metrics on an agent frame', () => {
+  const metrics = { responses: 2, ttftMs: 900, outTokensPerSec: 50, approximate: false };
+  const current = snapshot([claude({ id: 'claude-1' })]);
+  const result = applyLiveMessage(current, { type: 'agent', payload: claude({ id: 'claude-1', metrics }) }, nowMs);
+  assert.deepEqual(result.agents[0].metrics, metrics);
+});
+
+test('applyLiveMessage returns the same snapshot for malformed metrics', () => {
+  const valid = claude({ id: 'claude-1' });
+  const current = snapshot([valid]);
+  for (const bad of [[], 'x', 42]) {
+    const row = { ...valid, metrics: bad } as unknown as AgentStatus;
+    assert.equal(applyLiveMessage(current, { type: 'agent', payload: row }, nowMs), current);
+    assert.equal(applyLiveMessage(current, { type: 'snapshot', payload: snapshot([row]) }, nowMs), current);
+  }
 });
