@@ -2,9 +2,10 @@
 // AGENT_MONITOR_LIVE: no Claude, no real home.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DOWN, ENTER, describeAgentFrames, describeFailure, describeRowHistory, newScreenText, squash, startTerminal, trustDialogKeys } from './terminal.js';
+import { DOWN, ENTER, describeAgentFrames, describeFailure, describeHookEvents, describeRowHistory, newScreenText, squash, startTerminal, trustDialogKeys } from './terminal.js';
 
 const AGENT_PREFIX = 'Agent frames (status/currentTool, in order): ';
+const HOOK_PREFIX = 'Hook events (seconds after the first, name): ';
 const ROW_PREFIX = 'Frames for this approval (status/resolvedBy, in order): ';
 
 test('describeRowHistory ignores frames of other ids', () => {
@@ -113,9 +114,47 @@ test('describeFailure has no hello.txt line without the fifth argument', () => {
 test('describeFailure appends the agent-frame line after the existing lines', () => {
   const text = describeFailure('', [agent('running', 'Bash')], '/tmp/scratch', true, false);
   const lines = text.split('\n');
-  assert.equal(lines.at(-3), 'Scratch dir .claude/settings.json exists: yes');
-  assert.equal(lines.at(-2), `${AGENT_PREFIX}running/Bash x1`);
-  assert.equal(lines.at(-1), 'hello.txt exists: no');
+  assert.equal(lines.at(-4), 'Scratch dir .claude/settings.json exists: yes');
+  assert.equal(lines.at(-3), `${AGENT_PREFIX}running/Bash x1`);
+  assert.equal(lines.at(-2), 'hello.txt exists: no');
+  assert.equal(lines.at(-1), `${HOOK_PREFIX}none`);
+});
+
+test('describeFailure ends with the hook-events line, from the sixth argument', () => {
+  const log = '1000 UserPromptSubmit\n1500 Notification\n';
+  const withLog = describeFailure('', [], '/tmp/scratch', true, false, log).split('\n');
+  assert.equal(withLog.at(-1), `${HOOK_PREFIX}+0.0s UserPromptSubmit, +0.5s Notification`);
+  const without = describeFailure('', [], '/tmp/scratch', true).split('\n');
+  assert.equal(without.at(-1), `${HOOK_PREFIX}none`);
+  assert.equal(describeFailure('', [], '/tmp/scratch', true, undefined, undefined).split('\n').at(-1), `${HOOK_PREFIX}none`);
+});
+
+test('describeHookEvents says none for undefined, empty and garbage text', () => {
+  assert.equal(describeHookEvents(undefined), `${HOOK_PREFIX}none`);
+  assert.equal(describeHookEvents(''), `${HOOK_PREFIX}none`);
+  assert.equal(describeHookEvents('garbage\nmore garbage here\n12x Stop\n'), `${HOOK_PREFIX}none`);
+});
+
+test('describeHookEvents shows seconds after the first line, with one decimal, in file order', () => {
+  assert.equal(
+    describeHookEvents('1000 A\n1500 B\n61000 C\n'),
+    `${HOOK_PREFIX}+0.0s A, +0.5s B, +60.0s C`
+  );
+});
+
+test('describeHookEvents skips invalid lines and measures from the first valid one', () => {
+  assert.equal(
+    describeHookEvents('junk\n2000 A\nnot valid\n3300 B C\n3300 B\n'),
+    `${HOOK_PREFIX}+0.0s A, +1.3s B`
+  );
+});
+
+test('describeHookEvents keeps only the last 40 events', () => {
+  const text = Array.from({ length: 50 }, (_, i) => `${1000 + i * 1000} E${i}`).join('\n');
+  const tokens = describeHookEvents(text).slice(HOOK_PREFIX.length).split(', ');
+  assert.equal(tokens.length, 40);
+  assert.equal(tokens[0], '+10.0s E10');
+  assert.equal(tokens[39], '+49.0s E49');
 });
 
 test('describeFailure keeps only the last 2000 characters of the screen', () => {
