@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import type { SessionMetrics } from '@agent-monitor/shared';
 import { RECENT_FINISHED_MS } from '../services/recentFinished.js';
 import { readNewLines } from './jsonlTail.js';
@@ -92,7 +93,7 @@ function processRecord(state: PathState, record: any): void {
   }
   const tokens = outputTokens(record);
   if (state.open && state.open.id === id) {
-    state.open.lastTs = ts;
+    state.open.lastTs = Math.max(state.open.lastTs, ts);
     state.open.maxTokens = maxDefined(state.open.maxTokens, tokens);
   } else {
     closeGroup(state);
@@ -116,6 +117,16 @@ export class ClaudeMetricsReader {
   }
 
   read(path: string, nowMs: number): SessionMetrics | undefined {
+    // A missing or old file is not read: it keeps no state.
+    try {
+      if (nowMs - statSync(path).mtimeMs > RECENT_FINISHED_MS) {
+        this.states.delete(path);
+        return undefined;
+      }
+    } catch {
+      this.states.delete(path);
+      return undefined;
+    }
     let state = this.states.get(path);
     if (!state) {
       state = freshState();
@@ -128,9 +139,9 @@ export class ClaudeMetricsReader {
     }
     if (result.reset) {
       // readNewLines already set the cursor to 0 and advances it from there.
-      const offset = state.cursor.offset;
+      const cursor = state.cursor;
       state = freshState();
-      state.cursor.offset = offset;
+      state.cursor = cursor;
       this.states.set(path, state);
     }
     for (const line of result.lines) {

@@ -24,7 +24,8 @@ function isFiniteNumber(value: unknown): value is number {
 
 export function addSample(totals: ResponseTotals, sample: ResponseSample): void {
   let counted = false;
-  if (isFiniteNumber(sample.ttftMs) && sample.ttftMs >= 0) {
+  // A part whose addition would overflow a total is ignored, so one huge value never poisons the totals.
+  if (isFiniteNumber(sample.ttftMs) && sample.ttftMs >= 0 && Number.isFinite(totals.ttftSumMs + sample.ttftMs)) {
     totals.ttftCount += 1;
     totals.ttftSumMs += sample.ttftMs;
     counted = true;
@@ -33,7 +34,9 @@ export function addSample(totals: ResponseTotals, sample: ResponseSample): void 
     isFiniteNumber(sample.genMs) &&
     isFiniteNumber(sample.outputTokens) &&
     sample.genMs > 0 &&
-    sample.outputTokens > 0
+    sample.outputTokens > 0 &&
+    Number.isFinite(totals.speedTokens + sample.outputTokens) &&
+    Number.isFinite(totals.speedMs + sample.genMs)
   ) {
     totals.speedTokens += sample.outputTokens;
     totals.speedMs += sample.genMs;
