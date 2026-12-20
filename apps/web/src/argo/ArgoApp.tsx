@@ -141,6 +141,10 @@ function SessionCardView({ card, now, busy, onResolve }: {
         <dd>{card.tool || '-'}</dd>
         <dt>Active</dt>
         <dd>{formatElapsed(card.since, now)}</dd>
+        <dt>TTFT</dt>
+        <dd title={card.metricsHint}>{card.ttft}</dd>
+        <dt>Out tok/s</dt>
+        <dd title={card.metricsHint}>{card.outSpeed}</dd>
         <dt>Updated</dt>
         <dd>{new Date(card.updatedAt).toLocaleString()}</dd>
       </dl>

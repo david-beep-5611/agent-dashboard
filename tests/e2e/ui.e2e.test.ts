@@ -169,6 +169,16 @@ test('card UI: live badge, heading, and a running card for a prompt', { timeout:
   assert.equal(await browser.evaluate<string>(cardExpr(cwd, `card.querySelector('.argo-pill')?.textContent ?? ''`)), 'Running');
   assert.equal(await browser.evaluate<boolean>(cardExpr(cwd, `card.classList.contains('argo-tone-running')`)), true);
   assert.ok((await browser.evaluate<string>(cardExpr(cwd, `card.innerText`))).includes('e2e task'));
+
+  // A hook-only card has no metrics: both rows show `-`.
+  for (const label of ['TTFT', 'Out tok/s']) {
+    const row = (get: string) => cardExpr(cwd, `(() => {
+      const dt = [...card.querySelectorAll('dt')].find((el) => el.textContent === ${JSON.stringify(label)});
+      return dt ? ${get} : null;
+    })()`);
+    assert.equal(await browser.evaluate<string>(row('dt.textContent')), label);
+    assert.equal(await browser.evaluate<string>(row(`dt.nextElementSibling?.textContent ?? ''`)), '-');
+  }
 });
 
 test('approve from the card resolves a held PermissionRequest with allow', { timeout: 60000 }, async () => {
