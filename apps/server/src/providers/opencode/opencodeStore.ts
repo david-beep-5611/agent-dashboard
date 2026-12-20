@@ -23,6 +23,11 @@ export interface OpenCodeMessage {
   // v2 only: the outcome of the `idle` message that closed this message's turn, and its error text.
   outcome?: 'succeeded' | 'failed' | 'interrupted';
   error?: string;
+  // v2 assistant messages only: request timing (ms epoch) and token counts of the step.
+  response?: {
+    startedAt?: number; firstTokenAt?: number; streamedAt?: number; completedAt?: number;
+    outputTokens?: number; reasoningTokens?: number; failed?: boolean;
+  };
 }
 
 export interface OpenCodeStore {
@@ -272,12 +277,50 @@ export function mapV2Message(row: V2MessageRow, partTexts: string[]): OpenCodeMe
 
   const time = data.time && typeof data.time === 'object' ? data.time as { completed?: unknown } : undefined;
   const completed = time?.completed;
-  return {
+  const message: OpenCodeMessage = {
     role: 'assistant',
     content: texts.map((text) => text.trim()).filter((text) => text !== '').join('\n'),
     timestamp,
     completed: typeof completed === 'number' && Number.isFinite(completed) && completed > 0 ? completed : undefined
   };
+  const response = v2Response(data);
+  if (response) message.response = response;
+  return message;
+}
+
+// A time is a positive finite ms number, or a string Date.parse understands (converted to ms).
+function responseTime(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : undefined;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function responseCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+// Any error value counts except the empty ones: undefined, null, false, 0 and ''.
+function hasError(error: unknown): boolean {
+  return error !== undefined && error !== null && error !== false && error !== 0 && error !== '';
+}
+
+function v2Response(data: Record<string, unknown>): OpenCodeMessage['response'] | undefined {
+  const time = data.time && typeof data.time === 'object' ? data.time as Record<string, unknown> : {};
+  const tokens = data.tokens && typeof data.tokens === 'object' ? data.tokens as Record<string, unknown> : {};
+  const response: NonNullable<OpenCodeMessage['response']> = {
+    startedAt: responseTime(time.created),
+    firstTokenAt: responseTime(time.firstToken),
+    streamedAt: responseTime(time.streamed),
+    completedAt: responseTime(time.completed),
+    outputTokens: responseCount(tokens.output),
+    reasoningTokens: responseCount(tokens.reasoning),
+    failed: hasError(data.error) || data.finish === 'error' ? true : undefined
+  };
+  const defined = Object.entries(response).filter(([, value]) => value !== undefined);
+  return defined.length > 0 ? Object.fromEntries(defined) as NonNullable<OpenCodeMessage['response']> : undefined;
 }
 
 // One query for the whole session; a missing or failing part table means no parts.

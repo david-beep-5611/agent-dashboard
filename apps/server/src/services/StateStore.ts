@@ -61,6 +61,7 @@ export class StateStore {
       lastResult: codexDiscovery ? agent.lastResult ?? previous?.lastResult : previous?.lastResult,
       activeSince: codexDiscovery ? agent.activeSince : agent.activeSince ?? previous?.activeSince,
       approval: previous?.approval,
+      metrics: agent.metrics ?? previous?.metrics,
       ...(keepHookState ? {
         status: previous.status,
         task: previous.task,

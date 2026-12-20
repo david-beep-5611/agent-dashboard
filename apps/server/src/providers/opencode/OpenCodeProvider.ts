@@ -2,13 +2,14 @@ import { existsSync, readlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { AgentEvent, AgentInstance, AgentStatus } from '@agent-monitor/shared';
+import type { AgentEvent, AgentInstance, AgentStatus, SessionMetrics } from '@agent-monitor/shared';
 import type { AgentProvider } from '../AgentProvider.js';
 import { listProcesses, type ProcessRow } from '../../util/ps.js';
 import { stableId } from '../../util/ids.js';
 import { classifyOpencodeCommand } from './opencodeProcess.js';
 import { planLiveCards } from './opencodeLive.js';
 import type { LiveStatus, TuiProcess } from './opencodeLive.js';
+import { openCodeMetrics } from './opencodeMetrics.js';
 import { openCodeStore, parseJson } from './opencodeStore.js';
 import type { OpenCodeMessage, OpenCodeSession, OpenCodeStore } from './opencodeStore.js';
 
@@ -18,7 +19,7 @@ export class OpenCodeProvider implements AgentProvider {
   private db?: DatabaseSync;
   private store?: OpenCodeStore;
   private cache = new Map<string, AgentStatus>();
-  private taskCache = new Map<string, { task: string | undefined; timeUpdated: number }>();
+  private taskCache = new Map<string, { task: string | undefined; metrics: SessionMetrics | undefined; timeUpdated: number }>();
   private planSessionIds: string[] = [];
 
   constructor() {
@@ -87,7 +88,8 @@ export class OpenCodeProvider implements AgentProvider {
   private buildSessionCard(session: OpenCodeSession, pid: number, status: LiveStatus, now: string): string {
     const id = stableId(this.type, session.id);
     const existing = this.cache.get(id);
-    const task = this.sessionTask(session) ?? existing?.task ?? session.title;
+    const details = this.sessionDetails(session);
+    const task = details.task ?? existing?.task ?? session.title;
     this.cache.set(id, {
       id,
       provider: this.type,
@@ -99,6 +101,7 @@ export class OpenCodeProvider implements AgentProvider {
       task,
       startedAt: existing?.startedAt ?? new Date(session.time_created).toISOString(),
       updatedAt: now,
+      metrics: details.metrics,
       metadata: {
         sessionId: session.id,
         title: session.title,
@@ -159,13 +162,16 @@ export class OpenCodeProvider implements AgentProvider {
     return this.store!.messages(sessionId);
   }
 
-  // 会话当前事务 = 最近一条用户消息的正文（随会话更新刷新，避免继续提问后仍显示旧问题）
-  private sessionTask(session: OpenCodeSession): string | undefined {
+  // 会话当前事务 = 最近一条用户消息的正文（随会话更新刷新，避免继续提问后仍显示旧问题）；
+  // 指标来自同一次消息读取，所以不会多一次查询
+  private sessionDetails(session: OpenCodeSession): { task: string | undefined; metrics: SessionMetrics | undefined } {
     const cached = this.taskCache.get(session.id);
-    if (cached && cached.timeUpdated >= session.time_updated) return cached.task;
-    const task = latestUserMessageText(this.getSessionMessages(session.id));
-    this.taskCache.set(session.id, { task, timeUpdated: session.time_updated });
-    return task;
+    if (cached && cached.timeUpdated >= session.time_updated) return { task: cached.task, metrics: cached.metrics };
+    const messages = this.getSessionMessages(session.id);
+    const task = latestUserMessageText(messages);
+    const metrics = openCodeMetrics(messages);
+    this.taskCache.set(session.id, { task, metrics, timeUpdated: session.time_updated });
+    return { task, metrics };
   }
 }
 

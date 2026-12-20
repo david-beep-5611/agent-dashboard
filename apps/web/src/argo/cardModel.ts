@@ -4,6 +4,7 @@ import type {
   AgentStatus,
   ApprovalRequest,
   DashboardSnapshot,
+  SessionMetrics,
   WsMessage
 } from '@agent-monitor/shared';
 import {
@@ -35,6 +36,9 @@ export interface SessionCard {
   tool?: string;            // agent.waitingFor ?? agent.currentTool
   since?: string;           // agent.activeSince ?? agent.startedAt
   updatedAt: string;
+  ttft: string;             // mean TTFT, or `-`
+  outSpeed: string;         // output tokens per second, or `-`
+  metricsHint?: string;     // title text for the two rows above
   questions: CardQuestion[];
 }
 
@@ -94,6 +98,41 @@ export function approvalRowLabel(approval: ApprovalRequest): string | undefined 
   if (isNonEmptyString(approval.subagentType)) return approval.subagentType;
   if (isNonEmptyString(approval.subagentId)) return 'subagent';
   return undefined;
+}
+
+// Session metrics come from the wire, so every field is checked before use.
+function metricsObject(metrics: unknown): Partial<Record<keyof SessionMetrics, unknown>> | undefined {
+  return isNonEmptyObject(metrics) ? metrics : undefined;
+}
+
+export function formatTtft(metrics: unknown): string {
+  const source = metricsObject(metrics);
+  const ttftMs = source?.ttftMs;
+  if (typeof ttftMs !== 'number' || !Number.isFinite(ttftMs) || ttftMs < 0) return '-';
+  const prefix = source?.approximate === true ? '~' : '';
+  const ms = Math.round(ttftMs);
+  if (ms < 1000) return `${prefix}${ms} ms`;
+  const seconds = Math.round(ttftMs / 100) / 10;
+  return seconds < 10
+    ? `${prefix}${seconds.toFixed(1)} s`
+    : `${prefix}${Math.round(ttftMs / 1000)} s`;
+}
+
+export function formatOutSpeed(metrics: unknown): string {
+  const source = metricsObject(metrics);
+  const value = source?.outTokensPerSec;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return '-';
+  const prefix = source?.approximate === true ? '~' : '';
+  const rounded = Math.round(value * 10) / 10;
+  return rounded < 100 ? `${prefix}${rounded.toFixed(1)}` : `${prefix}${Math.round(value)}`;
+}
+
+export function metricsHint(metrics: unknown): string | undefined {
+  const source = metricsObject(metrics);
+  const responses = source?.responses;
+  if (typeof responses !== 'number' || !Number.isFinite(responses) || responses < 1) return undefined;
+  const hint = `Mean of ${responses} ${responses === 1 ? 'response' : 'responses'}`;
+  return source?.approximate === true ? `${hint} Estimated from the transcript's write times.` : hint;
 }
 
 function approvalQuestion(approval: ApprovalRequest): CardQuestion {
@@ -190,6 +229,9 @@ export function buildSessionCards(agents: AgentStatus[], approvals: ApprovalRequ
       tool: agent.waitingFor ?? agent.currentTool,
       since: agent.activeSince ?? agent.startedAt,
       updatedAt: agent.updatedAt,
+      ttft: formatTtft(agent.metrics),
+      outSpeed: formatOutSpeed(agent.metrics),
+      metricsHint: metricsHint(agent.metrics),
       questions
     });
   }
@@ -214,6 +256,8 @@ export function buildSessionCards(agents: AgentStatus[], approvals: ApprovalRequ
       statusLabel: statusLabel('waiting_approval'),
       tone: cardTone('waiting_approval', sorted.length),
       updatedAt: newest.createdAt,
+      ttft: '-',
+      outSpeed: '-',
       questions: sorted.map(approvalQuestion)
     });
   }
@@ -255,6 +299,8 @@ function isAgentRow(value: unknown): value is AgentStatus {
   if (pid !== undefined && pid !== null && typeof pid !== 'number') return false;
   const metadata = value.metadata;
   if (metadata !== undefined && metadata !== null && !isNonEmptyObject(metadata)) return false;
+  const metrics = value.metrics;
+  if (metrics !== undefined && metrics !== null && !isNonEmptyObject(metrics)) return false;
 
   return true;
 }
