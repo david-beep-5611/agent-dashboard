@@ -44,7 +44,7 @@ Use `node:test` and `node:assert/strict`.
   - The legacy adapter's messages have no `response`; a v2 `user` message has no `response`.
   - The existing `completed` value and `content` of the same messages are unchanged.
 - `opencodeMetrics.test.ts` (pure, hand-built `OpenCodeMessage` arrays). Each test must fail if the rule it names is broken:
-  - TTFT and speed from `firstTokenAt`, `streamedAt`, `startedAt`: startedAt 1000, firstTokenAt 3000, streamedAt 11000, output 100, reasoning 60 gives `ttftMs` 2000 and `outTokensPerSec` 20 (160 tokens over 10 s), `responses` 1, `approximate` false.
+  - TTFT and speed from `firstTokenAt`, `streamedAt`, `startedAt`: startedAt 1000, firstTokenAt 3000, streamedAt 11000, output 100, reasoning 60 gives `ttftMs` 2000 and `outTokensPerSec` 16 (160 tokens over 10 s), `responses` 1, `approximate` false.
   - Reasoning tokens are added: the same message with reasoning 0 gives 10.
   - Two messages with different rates give the token-weighted speed, and the mean TTFT.
   - A message without `streamedAt` (only `completedAt`) gives a TTFT but no `outTokensPerSec`; a message without `firstTokenAt` gives a speed but no `ttftMs`.
