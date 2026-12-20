@@ -218,3 +218,12 @@ test('the cache keeps at most 32 paths', () => {
   utimesSync(first, mtime, mtime);
   assert.equal(call(first), false);
 });
+
+test('a result that starts with only a shortened rejection sentence is not a rejection', () => {
+  const p = freshPath();
+  write(p, [toolUse('t1', 'Bash', { command: 'rm x' }), toolResult('t1', "The user doesn't want a refund for this.")]);
+  assert.equal(call(p), false);
+  const q = freshPath();
+  write(q, [toolUse('t1', 'Bash', { command: 'rm x' }), toolResult('t1', "The user doesn't want to proceed with this tool use")]);
+  assert.equal(call(q), true);
+});

@@ -87,3 +87,20 @@ test('sameToolCall does not throw on cyclic input', () => {
   b.self = b;
   assert.equal(sameToolCall({ toolName: 'Bash', toolInput: a }, { toolName: 'Bash', toolInput: b }), false);
 });
+
+test('subagentOf trims the agent_type', () => {
+  assert.deepEqual(subagentOf({ agent_id: ' sub-1 ', agent_type: '  Explore  ' }), { id: 'sub-1', type: 'Explore' });
+  assert.deepEqual(subagentOf({ agent_id: 'sub-1', agent_type: '   ' }), { id: 'sub-1' });
+});
+
+test('sameToolCall tells an array from an object with the same indices as keys', () => {
+  assert.equal(sameToolCall({ toolName: 'Bash', toolInput: [1, 2] }, { toolName: 'Bash', toolInput: { 0: 1, 1: 2 } }), false);
+  assert.equal(sameToolCall({ toolName: 'Bash', toolInput: { 0: 1, 1: 2 } }, { toolName: 'Bash', toolInput: [1, 2] }), false);
+  assert.equal(sameToolCall({ toolName: 'Bash', toolInput: [1, 2] }, { toolName: 'Bash', toolInput: [1, 2] }), true);
+});
+
+test('sameToolCall tells a missing input from a null input', () => {
+  assert.equal(sameToolCall({ toolName: 'Bash', toolInput: undefined }, { toolName: 'Bash', toolInput: null }), false);
+  assert.equal(sameToolCall({ toolName: 'Bash', toolInput: null }, { toolName: 'Bash', toolInput: undefined }), false);
+  assert.equal(sameToolCall({ toolName: 'Bash', toolInput: null }, { toolName: 'Bash', toolInput: null }), true);
+});

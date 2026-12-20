@@ -140,3 +140,13 @@ test('after answered_in_terminal a card with no other pending rows is idle', () 
   assert.equal(card?.status, 'idle');
   assert.equal(card?.waitingFor, undefined);
 });
+
+test('a row stored with an unknown resolved_by reads back without resolvedBy', () => {
+  const { approval } = permission(randomUUID());
+  db.upsertApproval({ ...approval, status: 'approved', resolvedAt: new Date().toISOString(), resolvedBy: 'bogus' as never });
+
+  const row = db.getApproval(approval.id);
+  assert.ok(row);
+  assert.equal(row.status, 'approved');
+  assert.equal('resolvedBy' in row, false);
+});

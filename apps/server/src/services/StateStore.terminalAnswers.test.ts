@@ -382,3 +382,135 @@ test('a Codex tool_finished still resolves its matching approval as before', () 
   assert.equal(stored(codex.id).status, 'approved');
   assert.equal(stored(codex.id).resolvedBy, undefined);
 });
+
+function providerEvent(provider: 'grok' | 'codex', hookEvent: string, extra: Record<string, unknown> = {}) {
+  const event = eventFromHook(provider, {
+    hook_event_name: hookEvent,
+    session_id: extra.session_id,
+    cwd: '/tmp/terminal-project',
+    ...extra
+  });
+  event.ts = nextTs();
+  return store.applyEvent(event);
+}
+
+for (const provider of ['grok', 'codex'] as const) {
+  test(`a ${provider} pending approval is not closed by Stop, SessionEnd or UserPromptSubmit of its own provider`, () => {
+    const sessionId = randomUUID();
+    const opened = providerEvent(provider, provider === 'grok' ? 'pre_tool_use' : 'PermissionRequest', {
+      session_id: sessionId,
+      tool_name: provider === 'grok' ? 'run_terminal_command' : 'Bash',
+      tool_input: { command: `echo ${provider}` }
+    });
+    assert.ok(opened.approval, `a ${provider} approval must be created`);
+
+    for (const hookEvent of ['Stop', 'SessionEnd', 'UserPromptSubmit']) {
+      const result = providerEvent(provider, hookEvent, { session_id: sessionId, prompt: 'next' });
+      assert.deepEqual(result.resolved, [], `${hookEvent} must resolve nothing for ${provider}`);
+      assert.equal(stored(opened.approval.id).status, 'pending', `${hookEvent} must leave the ${provider} row pending`);
+    }
+  });
+}
+
+test('a discovery merge of a Codex card with a pending approval is not forced to waiting_approval', () => {
+  const sessionId = randomUUID();
+  const opened = providerEvent('codex', 'PermissionRequest', {
+    session_id: sessionId,
+    tool_name: 'Bash',
+    tool_input: { command: 'echo discovery' }
+  });
+  assert.ok(opened.approval);
+  assert.equal(opened.agent.status, 'waiting_approval');
+
+  const merged = store.upsertDiscovered({
+    ...opened.agent,
+    status: 'running',
+    waitingFor: undefined,
+    approval: undefined,
+    metadata: {},
+    updatedAt: new Date().toISOString()
+  });
+
+  // The Claude rule must not apply here: Codex keeps the status discovery reported.
+  assert.equal(merged.agent.status, 'running');
+  assert.equal(merged.agent.waitingFor, undefined);
+});
+
+test('of 60 expired rows of the current turn only the newest 50 can be upgraded', () => {
+  const sessionId = randomUUID();
+  send(sessionId, 'UserPromptSubmit', { prompt: 'many' });
+  const rows = [];
+  for (let n = 0; n < 60; n += 1) {
+    const row = permission(sessionId, `echo many-${n}`);
+    store.resolveApproval(row.id, 'expired');
+    rows.push(row);
+  }
+
+  // Index 0 is the oldest. The newest 50 are indexes 10 to 59.
+  postToolUse(sessionId, 'echo many-9');
+  assert.equal(stored(rows[9].id).status, 'expired', 'the 51st newest row is out of reach');
+  assert.equal(stored(rows[9].id).resolvedBy, undefined);
+
+  postToolUse(sessionId, 'echo many-10');
+  assert.equal(stored(rows[10].id).status, 'approved', 'the 50th newest row can still be upgraded');
+  assert.equal(stored(rows[10].id).resolvedBy, 'terminal');
+});
+
+test('a Claude Stop leaves the card finished even when a subagent row is still pending', () => {
+  const sessionId = randomUUID();
+  const sub = permission(sessionId, 'echo sub-left', { agent_id: 'ag-left', agent_type: 'builder' });
+
+  const result = send(sessionId, 'Stop');
+
+  assert.equal(stored(sub.id).status, 'pending', 'a main Stop does not close a subagent row');
+  assert.equal(result.agent.status, 'finished');
+});
+
+test('a Claude error event leaves the card error even when a row is still pending', () => {
+  const sessionId = randomUUID();
+  const sub = permission(sessionId, 'echo sub-err', { agent_id: 'ag-err', agent_type: 'builder' });
+
+  const result = send(sessionId, 'StopFailure');
+
+  assert.equal(stored(sub.id).status, 'pending');
+  assert.equal(result.agent.status, 'error');
+});
+
+test('a subagent rejection is read from its own transcript file while the row points at the main file', () => {
+  const sessionId = randomUUID();
+  const main = path.join(transcriptDir, `${sessionId}.jsonl`);
+  const subDir = path.join(transcriptDir, sessionId, 'subagents');
+  fs.mkdirSync(subDir, { recursive: true });
+  // The main file holds an approved identical call: only the subagent file has the rejection.
+  fs.writeFileSync(main, [
+    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'm1', name: 'Bash', input: { command: 'echo sub-rej' } }] } }),
+    JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'm1', content: 'ok' }] } })
+  ].join('\n') + '\n');
+  fs.writeFileSync(path.join(subDir, 'agent-ag-rej.jsonl'), [
+    JSON.stringify({ type: 'assistant', isSidechain: true, message: { content: [{ type: 'tool_use', id: 's1', name: 'Bash', input: { command: 'echo sub-rej' } }] } }),
+    JSON.stringify({
+      type: 'user',
+      isSidechain: true,
+      message: { content: [{ type: 'tool_result', tool_use_id: 's1', content: "The user doesn't want to proceed with this tool use. The tool use was rejected." }] }
+    })
+  ].join('\n') + '\n');
+  const row = permission(sessionId, 'echo sub-rej', { agent_id: 'ag-rej', agent_type: 'builder', transcript_path: main });
+
+  const result = send(sessionId, 'Notification', { message: 'idle' });
+
+  assert.deepEqual(result.resolved.map((item) => item.id), [row.id]);
+  assert.equal(stored(row.id).status, 'rejected');
+  assert.equal(stored(row.id).resolvedBy, 'terminal');
+});
+
+test('the event transcript_path is used when the row payload has none', () => {
+  const sessionId = randomUUID();
+  const row = permission(sessionId, 'echo fallback');
+  assert.equal(stored(row.id).status, 'pending');
+  const file = rejectedCallTranscript(`fallback-${sessionId}`, 'echo fallback');
+
+  const result = send(sessionId, 'Notification', { transcript_path: file, message: 'idle' });
+
+  assert.deepEqual(result.resolved.map((item) => item.id), [row.id]);
+  assert.equal(stored(row.id).status, 'rejected');
+});
