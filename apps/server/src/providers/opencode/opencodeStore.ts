@@ -302,6 +302,11 @@ function responseCount(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+// Any error value counts except the empty ones: undefined, null, false, 0 and ''.
+function hasError(error: unknown): boolean {
+  return error !== undefined && error !== null && error !== false && error !== 0 && error !== '';
+}
+
 function v2Response(data: Record<string, unknown>): OpenCodeMessage['response'] | undefined {
   const time = data.time && typeof data.time === 'object' ? data.time as Record<string, unknown> : {};
   const tokens = data.tokens && typeof data.tokens === 'object' ? data.tokens as Record<string, unknown> : {};
@@ -312,7 +317,7 @@ function v2Response(data: Record<string, unknown>): OpenCodeMessage['response'] 
     completedAt: responseTime(time.completed),
     outputTokens: responseCount(tokens.output),
     reasoningTokens: responseCount(tokens.reasoning),
-    failed: (data.error !== undefined && data.error !== null) || data.finish === 'error' ? true : undefined
+    failed: hasError(data.error) || data.finish === 'error' ? true : undefined
   };
   const defined = Object.entries(response).filter(([, value]) => value !== undefined);
   return defined.length > 0 ? Object.fromEntries(defined) as NonNullable<OpenCodeMessage['response']> : undefined;
