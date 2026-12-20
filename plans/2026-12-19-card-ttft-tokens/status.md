@@ -3,7 +3,7 @@
 Updated: 2026-12-19 by planner
 
 - [x] 0. Probe of the real Claude transcripts and OpenCode database (orchestrator, read-only, counts only)
-- [ ] 1. Shared type and arithmetic (`SessionMetrics`, `responseMetrics.ts`)
+- [~] 1. Shared type and arithmetic (`SessionMetrics`, `responseMetrics.ts`)
 - [ ] 2. Claude incremental reader (`jsonlTail.ts`, `claudeMetrics.ts`)
 - [ ] 3. Claude wiring (`ClaudeProvider.ts`, `StateStore.upsertDiscovered`)
 - [ ] 4. OpenCode store and metrics function (`opencodeStore.ts`, `opencodeMetrics.ts`)
