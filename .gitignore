@@ -30,7 +30,7 @@ Thumbs.db
 
 # Tool caches
 .codegraph/
-.agents/
+.agents/skills/
 .codex/
 
 # Local planning notes
