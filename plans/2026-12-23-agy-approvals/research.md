@@ -35,13 +35,44 @@ Verified against the repository on 2026-12-23:
 
 ## 2. Architecture Options Evaluated
 
-| Option | Works with normal `agy` TUI? | Dashboard Accept/Reject (main + subagents)? | Parallel terminal prompt? | Pre-approved actions untouched? | Verdict |
-|---|---|---|---|---|---|
-| **A. Monitor-only hooks (+ `statusLine` waiting telemetry)** | Yes | No (answer in terminal / `agy agentview --needs-you` / `agy --hub`) | Yes | Yes | Cleanest zero-friction path today; `statusLine` can add a waiting badge |
-| **B. Opt-in Grok-style blocking `PreToolUse`** | Yes | Yes (`allow`/`deny` + "Defer to terminal" → `ask`) | No (terminal pauses while hook waits) | Partial (fires before `agy` allowlist/sandbox; requires tool regex) | Only documented path for dashboard buttons with normal `agy` TUI |
-| **C. `agy server` / `--hub` / `agentview` bridge** | — | Blocked | — | — | **Ruled out:** no public approval API or deep-link contract |
-| **D1. `agy acp` client** | No (replaces TUI) | Yes (`session/request_permission`) | No (dashboard/wrapper owns UI) | Yes (inherits `settings.json`) | Only viable if `agent-dashboard` hosts/launches `agy` sessions itself |
-| **D2. Python SDK (`google-antigravity`)** | No (replaces TUI) | Yes (`@hooks.pre_tool_call_decide`) | No | Via SDK policy | **Ruled out:** adds Python runtime + bundled binary + separate auth/lifecycle |
+| Option | Normal `agy` TUI | Dashboard Approve/Reject | Parallel TUI | Pre-approved OK | Status |
+| --- | --- | --- | --- | --- | --- |
+| **A.** Monitor-only hooks + `statusLine` | Yes | No | Yes | Yes | Viable (no buttons) |
+| **B.** Opt-in blocking `PreToolUse` | Yes | Yes | No | Partial | Viable (with trade-offs) |
+| **C.** `agy server` / `--hub` bridge | — | Blocked | — | — | Ruled out |
+| **D1.** `agy acp` client | No | Yes | No | Yes | Replaces native TUI |
+| **D2.** Python SDK | No | Yes | No | SDK policy | Ruled out |
+
+---
+
+- **Option A — Monitor-only hooks (+ optional `statusLine` telemetry):**
+  - Keeps normal `agy` TUI untouched with zero blocking and zero double-prompting.
+  - No Approve/Reject buttons in `agent-dashboard` (answer prompts in terminal, `agy agentview --needs-you`, or `agy --hub`).
+  - Optional `statusLine` telemetry (`tool_confirmation_pending`, `subagents[].status`) can still drive an accurate "Waiting for approval" badge.
+
+---
+
+- **Option B — Opt-in Grok-style blocking `PreToolUse`:**
+  - Only documented way to put Approve/Reject buttons in `agent-dashboard` while keeping the normal `agy` TUI.
+  - Supports both main agents and subagents (`PreToolUse` fires recursively; group onto parent card via `GetConversation`).
+  - Actions map to `allow` / `deny` + a "Defer to terminal" (`ask`) escape hatch.
+  - Trade-offs: terminal pauses while the hook waits (not parallel), and `PreToolUse` fires before `agy`'s allowlist/sandbox (requires a tool regex).
+
+---
+
+- **Option C — `agy server` / `agy --hub` / `agy agentview` bridge:**
+  - **Ruled out:** `agy server` exposes no public approval RPC, and `agy --hub` has no documented per-conversation deep-link URL or iframe contract.
+
+---
+
+- **Option D1 — `agy acp` client:**
+  - Supports native `session/request_permission` (`allow_once`, `allow_always`, `reject_once`, `reject_always`) and inherits CLI auth + `settings.json`.
+  - Trade-off: strictly headless; cannot attach to an existing `agy` terminal session. `agent-dashboard` (or a custom ACP wrapper) must launch and host the session, replacing `agy`'s native TUI.
+
+---
+
+- **Option D2 — Antigravity Python SDK (`google-antigravity`):**
+  - **Ruled out:** supports `@hooks.pre_tool_call_decide` (including recursive subagent calls), but cannot attach to existing CLI sessions, replaces the native TUI, and introduces a Python runtime + bundled binary + API-key setup.
 
 ---
 
