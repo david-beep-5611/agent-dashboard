@@ -1,0 +1,16 @@
+{
+  "ai-library-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "read_file|edit_file|write_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -File ./hooks/pre-tool-guard.ps1",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
