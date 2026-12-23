@@ -119,7 +119,48 @@ Verified against the repository on 2026-12-23:
 
 ---
 
-## 5. Plan Review Findings (Codebase & Local Docs Audit)
+## 5. Workarounds Considered (Keeping Normal `agy` TUI + Card UI)
+
+User evaluated `agy --hub` directly on 2026-12-23 and confirmed it is **not** a substitute for `agent-dashboard`'s card UI; the goal remains staying directly in the normal `agy` TUI with card-based visibility/triage.
+
+| Workaround | Needs CLI restart? | Native `agy` TUI | Parallel TUI + cards | Pre-approved OK | Main cost / risk |
+| --- | --- | --- | --- | --- | --- |
+| **W1.** PTY wrapper + `statusLine` | Yes (via wrapper) | Yes | Yes | Yes | Brittle TUI keystroke injection |
+| **W2.** Dynamic "Away Mode" `PreToolUse` | Once (install hooks) | Yes | No (when ON) | Partial (session cache) | Terminal pauses while ON |
+| **W3.** `agy -r <id>` ↔ `agy acp` handoff | Yes (on handoff) | Switched | No (one owner) | Yes | Needs ACP chat UI in dashboard |
+| **W4.** `agy server` + `statusLine` badge | Once (`agy server`) | Yes | Yes | Yes | Separate approval UI (`agentview`) |
+
+---
+
+- **W1 — PTY Wrapper (`alias agy=...`) + `statusLine` telemetry:**
+  - Launch/reopen `agy` through a thin local PTY wrapper (e.g. Python stdlib `pty`, zero new npm deps) connected to `agent-dashboard`.
+  - Keeps 100% native `agy` TUI and real `Deny > Ask > Allow` permission engine (zero double-prompting).
+  - `statusLine` (`tool_confirmation_pending`) + `PreToolUse` (tool name/args) drive Approve/Reject buttons on the card; clicking writes the approval keystroke into the PTY while the terminal stays usable in parallel.
+  - **Risk:** Keystroke injection into a TUI is fragile (can collide with user typing or break if `agy` changes prompt keybindings/order; only targets the currently focused prompt).
+
+---
+
+- **W2 — Dynamic "Away Mode" Toggle on `PreToolUse`:**
+  - Install hooks once (restart `agy` once). Default **Monitor Mode** exits `0` immediately (zero blocking, zero double-prompting).
+  - Flip **"Dashboard Approvals: ON"** in `agent-dashboard` when stepping away or triaging multiple sessions + subagents (no CLI restart needed).
+  - While ON, the server holds risky `PreToolUse` calls (tool regex + in-memory session "Always Allow" cache) and exposes **Approve** (`allow`/`auto_approve`), **Reject** (`deny`), and **Defer to terminal** (`ask`).
+  - **Risk:** Terminal pauses while toggled ON until clicked or timed out; requires Step 0 verification of `allow` vs `auto_approve` against explicit `Deny` rules.
+
+---
+
+- **W3 — Session Handoff (`agy -r <id>` ↔ `agy acp`):**
+  - Work in native `agy` TUI normally; close TUI and click **"Resume in Dashboard"** to spawn `agy acp --stdio` on that `conversationId` with native `session/request_permission`, then `agy -r <id>` to return to the terminal.
+  - **Risk:** Not simultaneous (one owner at a time) and requires a lightweight ACP prompt/output view in `agent-dashboard`.
+
+---
+
+- **W4 — Shared `agy server` + Dashboard `statusLine` "Needs You" Badge:**
+  - Run `agy server start` before opening `agy` terminals; `agent-dashboard` shows monitor-only cards with an accurate "Waiting for approval" badge from `statusLine` telemetry (`tool_confirmation_pending`, `subagents[].status`), while approvals happen in the terminal or `agy agentview --needs-you`.
+  - **Risk:** Zero fragility, but no Approve/Reject buttons inside `agent-dashboard`.
+
+---
+
+## 6. Plan Review Findings (Codebase & Local Docs Audit)
 
 Auditing [plan.md](plan.md) against the repository and local `agy-customizations/docs/hooks.md` surfaced six items that have been folded into `plan.md`:
 
@@ -135,7 +176,7 @@ Auditing [plan.md](plan.md) against the repository and local `agy-customizations
 
 ---
 
-## 6. Upstream `agy` / SDK Changes to Watch For
+## 7. Upstream `agy` / SDK Changes to Watch For
 
 Revisit this plan when Antigravity ships any of the following:
 
